@@ -13,7 +13,7 @@ await createToolConfig({
 节点函数参数校验失败时尚未执行，按返回的 parameters 修正 args 后再调用，不原样重复提交；不同函数负责的参数须分别调用对应函数。
 连线前核对输出端口、输入端口及类型兼容性；节点位置使用画布坐标，合理留出内容和连线空间。已有节点能够复用时不要重复创建。
 deleteNodes、moveNodes、renameNodes、connectNodes、deleteEdges 均一次接受多个目标，涉及多个节点或连线时合并为一次调用，不要逐个单独调用；任一目标校验失败则整体不生效，需按返回的错误修正后重新提交整批。
-依赖前一步结果的操作须等待完成；不同画布的独立操作可以并行，同一画布按调用顺序执行。用 getCanvasNodes/getCanvasEdges 只核对受影响节点、连接和业务输出；节点函数不存在或画布离线时说明具体问题。`,
+每次操作等待返回结果；依赖前一步结果的操作须等待完成，不同画布的独立操作可以并行，同一画布按调用顺序执行。用 getCanvasNodes/getCanvasEdges 只核对受影响节点、连接和业务输出；节点函数不存在或画布离线时说明具体问题。`,
   configRules: [],
   components: Object.fromEntries([
     "addNode", "moveNodes", "renameNodes", "nodeTools", "connectNodes",
