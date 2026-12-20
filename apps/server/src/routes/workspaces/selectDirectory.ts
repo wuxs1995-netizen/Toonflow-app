@@ -10,7 +10,8 @@ const router = Router();
 const runFile = promisify(execFile);
 
 export default router.post("/", async (req, res) => {
-  const native = getRuntimePlatform().nativeDevelopment && u.workspace.isLocalHostRequest(req);
+  // ACT: 后台启动的 dev server 在 Windows 无前台窗口时会阻塞隐藏的 FolderBrowserDialog，默认回退到前端内置目录浏览器；显式开启 TOONFLOW_NATIVE_DIR_PICKER=1 时才调用系统弹窗。
+  const native = process.env.TOONFLOW_NATIVE_DIR_PICKER === "1" && getRuntimePlatform().nativeDevelopment && u.workspace.isLocalHostRequest(req);
   res.set("Cache-Control", "no-store");
   if (!native) return res.json(success({ native: false, directory: null }));
 

@@ -1,5 +1,7 @@
-import { copyFile, mkdir, readFile, rename, rm } from "@toonflow/file";
-import { resolve } from "node:path";
+import { copyFile, existsSync, mkdir, readFile, rename, rm } from "@toonflow/file";
+import { createRequire } from "node:module";
+import { existsSync as fsExistsSync, readFileSync as fsReadFileSync, realpathSync as fsRealpathSync, statSync as fsStatSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
@@ -7,7 +9,21 @@ import { pluginI18n } from "@toonflow/i18n/plugin";
 import { localModelDefinitionsSchema, mergeLocalModelDeclarations, type LocalModelDefinition } from "@toonflow/plugin-server/localModels";
 import type { Rule } from "@form-create/element-ui";
 import { z } from "zod";
-import postcssConfig from "../../postcss.config.ts";
+
+function findRepoRoot(startUrl: string): string {
+  let dir = dirname(fileURLToPath(startUrl));
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(resolve(dir, "postcss.config.ts"))) return dir;
+    dir = dirname(dir);
+  }
+  return resolve(dirname(fileURLToPath(startUrl)), "../..");
+}
+
+const repoRoot = findRepoRoot(import.meta.url);
+const { default: postcssConfig } = await import(resolve(repoRoot, "postcss.config.ts"));
+const scaffoldRequire = createRequire(resolve(repoRoot, "apps/web/package.json"));
+const sfcCompiler = scaffoldRequire("@vue/compiler-sfc");
+sfcCompiler.registerTS(() => scaffoldRequire("typescript"));
 
 const tiptapGlobals = {
   "@tiptap/core": "toonflowTiptapHost.core",
@@ -56,8 +72,8 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
   const root = fileURLToPath(new URL(".", configUrl));
   if (!/^[a-z][a-zA-Z0-9]*$/.test(nodeName)) throw new Error(`节点名必须使用小驼峰：${nodeName}`);
   const fileName = `${nodeName}.umd.js`;
-  const outDir = options.outDir ? resolve(root, options.outDir) : fileURLToPath(new URL("../../build/nodes", import.meta.url));
-  const dataDir = fileURLToPath(new URL("../../data/nodes", import.meta.url));
+  const outDir = options.outDir ? resolve(root, options.outDir) : resolve(repoRoot, "build/nodes");
+  const dataDir = resolve(repoRoot, "data/nodes");
   let syncToData = options.syncToData ?? process.env.NODE_ENV === "dev";
 
   return defineConfig({
@@ -65,10 +81,20 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
     css: { postcss: postcssConfig },
     plugins: [
       pluginI18n(root),
-      vue({ features: {
-        // 每个节点都独立构建，同名相对路径的组件在同一张画布上也要隔离样式。
-        componentIdGenerator: (path, source, isProduction, getHash) => getHash(`node:${nodeName}/${path}${isProduction ? source : ""}`),
-      } }),
+      vue({
+        compiler: sfcCompiler,
+        script: {
+          fs: {
+            fileExists: file => fsExistsSync(file) && fsStatSync(file).isFile(),
+            readFile: file => fsReadFileSync(file, "utf8"),
+            realpath: fsRealpathSync,
+          },
+        },
+        features: {
+          // 每个节点都独立构建，同名相对路径的组件在同一张画布上也要隔离样式。
+          componentIdGenerator: (path, source, isProduction, getHash) => getHash(`node:${nodeName}/${path}${isProduction ? source : ""}`),
+        },
+      }),
       {
         name: "syncNodeFile",
         enforce: "post",

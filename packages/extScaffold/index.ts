@@ -1,11 +1,27 @@
-import { copyFile, mkdir, readFile, rename, rm } from "@toonflow/file";
-import { resolve } from "node:path";
+import { copyFile, existsSync, mkdir, readFile, rename, rm } from "@toonflow/file";
+import { createRequire } from "node:module";
+import { existsSync as fsExistsSync, readFileSync as fsReadFileSync, realpathSync as fsRealpathSync, statSync as fsStatSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadConfigFromFile } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { z } from "zod";
 import { localModelDefinitionsSchema } from "@toonflow/plugin-server/localModels";
 import { defineExt, type ExtDefinition } from "./src/runtime.ts";
+
+function findRepoRoot(startUrl: string): string {
+  let dir = dirname(fileURLToPath(startUrl));
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(resolve(dir, "postcss.config.ts"))) return dir;
+    dir = dirname(dir);
+  }
+  return resolve(dirname(fileURLToPath(startUrl)), "../..");
+}
+
+const repoRoot = findRepoRoot(import.meta.url);
+const scaffoldRequire = createRequire(resolve(repoRoot, "apps/web/package.json"));
+const sfcCompiler = scaffoldRequire("@vue/compiler-sfc");
+sfcCompiler.registerTS(() => scaffoldRequire("typescript"));
 
 const tiptapGlobals = {
   "@tiptap/core": "toonflowTiptapHost.core",
@@ -33,14 +49,23 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
   defineExt({ ...config, load: async () => ({ default: {} }) });
   const root = fileURLToPath(new URL(".", configUrl));
   const fileName = `${config.id.slice(4)}.ext.js`;
-  const outDir = fileURLToPath(new URL("../../build/ext", import.meta.url));
-  const dataDir = fileURLToPath(new URL("../../data/ext", import.meta.url));
+  const outDir = resolve(repoRoot, "build/ext");
+  const dataDir = resolve(repoRoot, "data/ext");
   let syncToData = process.env.NODE_ENV === "dev";
 
   return defineConfig({
     root,
     plugins: [
-      vue(),
+      vue({
+        compiler: sfcCompiler,
+        script: {
+          fs: {
+            fileExists: file => fsExistsSync(file) && fsStatSync(file).isFile(),
+            readFile: file => fsReadFileSync(file, "utf8"),
+            realpath: fsRealpathSync,
+          },
+        },
+      }),
       {
         name: "extBundle",
         enforce: "post",

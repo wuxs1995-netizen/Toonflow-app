@@ -1,13 +1,24 @@
-import { copyFile, mkdir, readFile } from "@toonflow/file";
+import { copyFile, existsSync, mkdir, readFile } from "@toonflow/file";
 import { file, write } from "@toonflow/file/bun";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type PluginOption } from "vite";
 import type { BunPlugin } from "bun";
 import vue from "@vitejs/plugin-vue";
 import { pluginI18n, readPluginCatalogs } from "@toonflow/i18n/plugin";
-import postcssConfig from "../../postcss.config.ts";
 import { toolMetadataSchema, type ToolMetadata } from "./src/runtime";
+
+function findRepoRoot(startUrl: string): string {
+  let dir = dirname(fileURLToPath(startUrl));
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(resolve(dir, "postcss.config.ts"))) return dir;
+    dir = dirname(dir);
+  }
+  return resolve(dirname(fileURLToPath(startUrl)), "../..");
+}
+
+const repoRoot = findRepoRoot(import.meta.url);
+const { default: postcssConfig } = await import(resolve(repoRoot, "postcss.config.ts"));
 
 export type { ToolMetadata } from "./src/runtime";
 
@@ -43,8 +54,8 @@ export async function createToolConfig(
   });
   const metadataJson = JSON.stringify(metadata).replaceAll("/", "\\u002f");
   const fileName = `${metadata.name}.tool.js`;
-  const outDir = options.outDir ? resolve(root, options.outDir) : fileURLToPath(new URL("../../build/tools", import.meta.url));
-  const dataDir = fileURLToPath(new URL("../../data/tools", import.meta.url));
+  const outDir = options.outDir ? resolve(root, options.outDir) : resolve(repoRoot, "build/tools");
+  const dataDir = resolve(repoRoot, "data/tools");
   let clientBanner = "";
   const componentEntries = Object.entries(components ?? {});
   if (componentEntries.length) {

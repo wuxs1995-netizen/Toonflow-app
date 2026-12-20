@@ -1,12 +1,19 @@
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { defineConfig } from "vite";
+
+const require = createRequire(import.meta.url);
+const sfcCompiler = require("vue/compiler-sfc");
+const ts = require("typescript");
+sfcCompiler.registerTS(() => ts);
 import vue from "@vitejs/plugin-vue";
 import components from "unplugin-vue-components/vite";
 import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 import desktopConfig from "../../electrobun.config.ts";
 import postcssConfig from "../../postcss.config.ts";
-import { i18nPlugin } from "@toonflow/i18n/vite";
+import { i18nPlugin } from "../../packages/i18n/src/vite.ts";
 
 const serverOrigin = `http://127.0.0.1:${process.env.TOONFLOW_SERVER_PORT || 3000}`;
 
@@ -53,7 +60,16 @@ export default defineConfig(({ command }) => ({
       },
     },
     i18nPlugin(),
-    vue(),
+    vue({
+      compiler: sfcCompiler,
+      script: {
+        fs: {
+          fileExists: file => existsSync(file) && statSync(file).isFile(),
+          readFile: file => readFileSync(file, "utf8"),
+          realpath: realpathSync,
+        },
+      },
+    }),
     components({
       globsExclude: ["src/components/settings/panels/**/*Dialog.vue"],
       // ACT: 声明由开发服务生成，避免 dev 与 build 并行抢写同一源码文件。
