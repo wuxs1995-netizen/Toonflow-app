@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
-import { createReadStream, lstat } from "@toonflow/file";
+import { createReadStream, lstat, readFile } from "@toonflow/file";
 import { extname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createComfyClient, defaults, readPngMetadata, validPng, type ComfyClient } from "./comfy";
@@ -9,15 +9,19 @@ import { openStudioDb, type StudioDb } from "./db";
 import { createEventHub, type EventHub } from "./events";
 import { pickFolder } from "./folderPicker";
 import { ConflictError, buildBatchJobs } from "./jobs";
+import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
 import {
+  analyzeImagePrompt,
   defaultH3MultiShotSystemPrompt,
   defaultH3SystemPrompt,
+  defaultImageAnalyzeSystemPrompt,
   defaultStoryboardSystemPrompt,
   defaultSystemPrompt,
   draftPrompts,
   hasLocalKey,
   listRemoteModels,
   normalizeAiConfig,
+  refinePrompts,
   validateSystemPrompt,
 } from "./promptAi";
 import { createQueueEngine, type QueueEngine } from "./queue";
@@ -298,6 +302,8 @@ export async function getBootstrap() {
     defaultSystemPrompt,
     defaultStoryboardSystemPrompt,
     storyboardSystemPrompt: runtime.db.getMeta<string | null>("storyboard_system_prompt", null),
+    defaultImageAnalyzeSystemPrompt,
+    imageAnalyzeSystemPrompt: runtime.db.getMeta<string | null>("image_analyze_system_prompt", null),
     defaultH3SystemPrompt,
     defaultH3MultiShotSystemPrompt,
     sizes,
@@ -564,6 +570,7 @@ export async function createBatch(data: Record<string, any>) {
         ? {
             perJobPrompts: true,
             ...(isMergedH3 ? { mergedStoryboardVideo: true } : {}),
+            ...(!isMergedH3 && data.autoConcat === true && jobs.length >= 2 ? { autoConcat: true } : {}),
             ...(typeof data.sourceBatchId === "string" && data.sourceBatchId.trim()
               ? { sourceStoryboardBatchId: data.sourceBatchId.trim() }
               : {}),
@@ -587,6 +594,52 @@ export async function controlBatch(batchId: string, action: string, extra: Recor
 export async function reorderBatches(batchIds: string[]) {
   const runtime = await getRuntime();
   return runtime.queue.reorder(batchIds);
+}
+
+export async function concatBatchVideos(
+  payload: {
+    root?: string;
+    folder: string;
+    filenames: string[];
+    sourceStoryboardBatchId?: string;
+    outputTemplate?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime();
+  const targetRoot = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, targetRoot)) {
+    throw new ConflictError("工作目录未注册，请重新扫描");
+  }
+  const stitched = await concatH3Videos({
+    workspaceRoot: targetRoot,
+    folder: payload.folder,
+    filenames: payload.filenames,
+    outputTemplate: payload.outputTemplate,
+    batchId: payload.sourceStoryboardBatchId ?? null,
+    db: runtime.db,
+    signal,
+  });
+
+  if (payload.sourceStoryboardBatchId) {
+    const sbBatch = runtime.db.getBatch(payload.sourceStoryboardBatchId);
+    if (sbBatch) {
+      const prev = Array.isArray(sbBatch.config.stitchedVideos)
+        ? (sbBatch.config.stitchedVideos as StitchedVideoRecord[])
+        : [];
+      runtime.db.updateBatch(sbBatch.id, {
+        config: {
+          ...sbBatch.config,
+          stitchedVideos: [stitched, ...prev].slice(0, 30),
+        },
+      });
+    }
+  }
+
+  runtime.events.emit("resources:changed", { root: targetRoot, folder: payload.folder, mode: "h3" });
+  const batches = runtime.queue.listBatches();
+  runtime.events.emit("queue:updated", { batches });
+  return { stitched, batches };
 }
 
 export async function startAiDraft(payload: {
@@ -651,6 +704,66 @@ export async function cancelAiDraft(draftId: string) {
   return { cancelled: Boolean(entry) };
 }
 
+export async function refineAiPrompts(
+  payload: { mode?: string; prompt: string; negative?: string; feedback: string },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime({ startQueue: false });
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  return refinePrompts(payload, { config, apiKey, signal });
+}
+
+export async function analyzeImageToPrompt(
+  payload: {
+    uploadedImage?: { filename: string; contentBase64: string };
+    workspaceImage?: { root?: string; folder: string; filename: string };
+    requirement?: string;
+    systemPrompt?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime({ startQueue: false });
+  let bytes: Buffer;
+  let mime: string;
+
+  if (payload.uploadedImage) {
+    const parsed = parseImagePayload(payload.uploadedImage.filename, payload.uploadedImage.contentBase64);
+    bytes = parsed.bytes;
+    mime = imageMime(parsed.filename) || "image/png";
+  } else if (payload.workspaceImage) {
+    const targetRoot = await checkedRoot(payload.workspaceImage.root || runtime.canonicalDataRoot);
+    if (!isKnownWorkspaceRoot(runtime, targetRoot)) {
+      throw new ConflictError("工作目录未注册，请重新扫描");
+    }
+    const filePath = await resourcePath(targetRoot, payload.workspaceImage.folder, payload.workspaceImage.filename);
+    const raw = await readFile(filePath, { signal });
+    bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    if (!bytes.length) throw Object.assign(new Error("图片文件为空"), { status: 400 });
+    if (bytes.length > maxReferenceBytes) {
+      throw Object.assign(new Error("单张图片不能超过 16 MB"), { status: 413 });
+    }
+    mime = imageMime(payload.workspaceImage.filename) || "image/png";
+  } else {
+    throw Object.assign(new Error("请先上传或选择一张图片"), { status: 400 });
+  }
+
+  const systemPrompt = payload.systemPrompt?.trim()
+    ? payload.systemPrompt
+    : (runtime.db.getMeta<string | null>("image_analyze_system_prompt", null) || defaultImageAnalyzeSystemPrompt);
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  return analyzeImagePrompt(
+    {
+      imageMimeType: mime,
+      imageBase64: bytes.toString("base64"),
+      requirement: payload.requirement ?? "",
+      systemPrompt,
+    },
+    { config, apiKey, signal },
+  );
+}
+
 export async function testComfyConnection() {
   const runtime = await getRuntime();
   return runtime.comfy.testConnection();
@@ -668,6 +781,7 @@ export async function updateSettings(data: {
   aiApiKey?: string;
   defaultApprovalPolicy?: ApprovalPolicy;
   storyboardSystemPrompt?: string | null;
+  imageAnalyzeSystemPrompt?: string | null;
 }) {
   const runtime = await getRuntime();
   if (data.server !== undefined) {
@@ -698,6 +812,13 @@ export async function updateSettings(data: {
       runtime.db.setMeta("storyboard_system_prompt", null);
     } else {
       runtime.db.setMeta("storyboard_system_prompt", validateSystemPrompt(data.storyboardSystemPrompt));
+    }
+  }
+  if (data.imageAnalyzeSystemPrompt !== undefined) {
+    if (data.imageAnalyzeSystemPrompt === null || !data.imageAnalyzeSystemPrompt.trim()) {
+      runtime.db.setMeta("image_analyze_system_prompt", null);
+    } else {
+      runtime.db.setMeta("image_analyze_system_prompt", validateSystemPrompt(data.imageAnalyzeSystemPrompt));
     }
   }
   return getBootstrap();

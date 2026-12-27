@@ -9,6 +9,7 @@ import type {
   InboxData,
   Recipe,
   ResourceScan,
+  StitchedVideoRecord,
   WorkspaceEntry,
 } from "./types";
 
@@ -137,6 +138,24 @@ export const studioApi = {
   reorderBatches: (batchIds: string[]) =>
     http<BatchRecord[]>({ method: "POST", url: "/api/avatarStudio/batches/reorder", data: { batchIds } }),
 
+  concatVideos: (
+    payload: {
+      root?: string;
+      folder: string;
+      filenames: string[];
+      sourceStoryboardBatchId?: string;
+      outputTemplate?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
+    http<{ stitched: StitchedVideoRecord; batches: BatchRecord[] }>({
+      method: "POST",
+      url: "/api/avatarStudio/batches/concatVideos",
+      data: payload,
+      timeout: 300_000,
+      signal,
+    }),
+
   getAiConfig: () => http<AiProfile>({ method: "GET", url: "/api/avatarStudio/ai/config" }),
 
   saveAiConfig: (payload: { aiConfig?: Partial<AiConfig>; aiApiKey?: string }) =>
@@ -179,6 +198,35 @@ export const studioApi = {
   cancelDraft: (draftId: string) =>
     http<{ cancelled: boolean }>({ method: "POST", url: "/api/avatarStudio/ai/cancelDraft", data: { draftId } }),
 
+  refinePrompt: (
+    payload: { mode: string; prompt: string; negative?: string; feedback: string },
+    signal?: AbortSignal,
+  ) =>
+    http<{ prompt: string; negative: string; summary: string }>({
+      method: "POST",
+      url: "/api/avatarStudio/ai/refine",
+      data: payload,
+      timeout: 140_000,
+      signal,
+    }),
+
+  analyzeImagePrompt: (
+    payload: {
+      uploadedImage?: { filename: string; contentBase64: string };
+      workspaceImage?: { root?: string; folder: string; filename: string };
+      requirement?: string;
+      systemPrompt?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
+    http<{ prompt: string }>({
+      method: "POST",
+      url: "/api/avatarStudio/ai/analyzeImage",
+      data: payload,
+      timeout: 140_000,
+      signal,
+    }),
+
   checkH3Models: () => http<{ missing: string[] }>({ method: "GET", url: "/api/avatarStudio/comfy/h3Models" }),
 
   testComfy: () =>
@@ -197,5 +245,6 @@ export const studioApi = {
     aiApiKey?: string;
     defaultApprovalPolicy?: ApprovalPolicy;
     storyboardSystemPrompt?: string | null;
+    imageAnalyzeSystemPrompt?: string | null;
   }) => http<BootstrapData>({ method: "POST", url: "/api/avatarStudio/settings/save", data: payload }),
 };

@@ -36,6 +36,7 @@ export default router.post(
     subfolderName: z.string().max(120).optional(),
     sourceBatchId: z.string().max(100).optional(),
     mergedStoryboardVideo: z.boolean().optional(),
+    autoConcat: z.boolean().optional(),
     stylePreset: z.object({
       id: z.string().max(64),
       label: z.string().max(64),

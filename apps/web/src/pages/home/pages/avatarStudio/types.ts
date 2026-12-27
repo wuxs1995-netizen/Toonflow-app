@@ -2,7 +2,7 @@ export type WorkflowKind = "qwen" | "krea" | "h3";
 export type BatchMode = WorkflowKind | "refine" | "storyboard";
 export type RecipeScope = WorkflowKind | "ai_system";
 export type ApprovalPolicy = "first" | "none" | "every";
-export type NavTab = "library" | "create" | "storyboard" | "inbox" | "recipes" | "queue" | "settings";
+export type NavTab = "library" | "create" | "storyboard" | "imagePrompt" | "inbox" | "recipes" | "queue" | "settings";
 
 export interface WorkflowParamField {
   key: string;
@@ -80,6 +80,18 @@ export interface BatchStylePreset {
   prompt: string;
 }
 
+export interface StitchedVideoRecord {
+  id: string;
+  folder: string;
+  filename: string;
+  clipCount: number;
+  clipFiles: string[];
+  width: number;
+  height: number;
+  durationMs: number;
+  createdAt: number;
+}
+
 export interface BatchRecord {
   id: string;
   workspaceRoot: string;
@@ -92,6 +104,10 @@ export interface BatchRecord {
     extraReferences?: string[];
     stylePreset?: BatchStylePreset;
     mergedStoryboardVideo?: boolean;
+    autoConcat?: boolean;
+    stitchStatus?: "running" | "done" | "failed";
+    stitchError?: string | null;
+    stitchedVideos?: StitchedVideoRecord[];
     sourceStoryboardBatchId?: string;
     outputFolder?: string;
   };
@@ -144,6 +160,8 @@ export interface BootstrapData {
   defaultSystemPrompt: string;
   defaultStoryboardSystemPrompt: string;
   storyboardSystemPrompt: string | null;
+  defaultImageAnalyzeSystemPrompt: string;
+  imageAnalyzeSystemPrompt: string | null;
   defaultH3SystemPrompt: string;
   defaultH3MultiShotSystemPrompt: string;
   sizes: [number, number][];

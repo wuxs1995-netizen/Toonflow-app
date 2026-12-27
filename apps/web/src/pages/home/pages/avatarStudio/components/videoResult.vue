@@ -33,9 +33,14 @@ import { IconDownload } from "@tabler/icons-vue";
 import { mediaFileUrl } from "../api";
 import type { BatchJob } from "../types";
 
+export type VideoPlayable = Pick<BatchJob, "folder" | "outputFile" | "createdAt"> & {
+  finishedAt?: number | null;
+  durationMs?: number | null;
+};
+
 const props = withDefaults(defineProps<{
   root: string;
-  job: BatchJob;
+  job: VideoPlayable;
   variant?: "player" | "download";
   autoPlay?: boolean;
 }>(), {

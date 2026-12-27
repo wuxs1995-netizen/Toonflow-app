@@ -96,12 +96,78 @@
 
         <div v-if="showTweak" class="tweakPanel">
           <strong>微调{{ currentLabel }}参数后重跑</strong>
+
+          <div class="aiRefineBox">
+            <div class="aiRefineHead">
+              <span class="aiRefineTitle">
+                <icon-wand :size="13" />
+                AI 反馈优化{{ supportsNegative ? "正负面提示词" : "提示词" }}
+              </span>
+              <span v-if="bootstrap?.aiConfig.model" class="mutedText mono aiRefineModel" :title="bootstrap.aiConfig.model">
+                {{ bootstrap.aiConfig.model }}
+              </span>
+            </div>
+            <textarea
+              v-model="feedbackText"
+              class="studioTextarea aiFeedbackInput"
+              rows="3"
+              maxlength="4000"
+              :readonly="refining"
+              placeholder="输入对当前首张效果的反馈，例如：磨皮太重肤质不自然、眼神有点僵、背景杂乱、想增加柔和暖色侧光…（Ctrl+Enter 优化）"
+              @keydown.ctrl.enter.prevent="handleAiRefine"
+              @keydown.meta.enter.prevent="handleAiRefine"
+            />
+            <div class="aiRefineActions">
+              <button
+                v-if="refining"
+                type="button"
+                class="studioBtn btnSm btnDanger"
+                @click="stopAiRefine"
+              >
+                <icon-player-stop :size="12" />
+                停止 ({{ formatDuration(refineElapsedMs) }})
+              </button>
+              <button
+                v-else
+                type="button"
+                class="studioBtn btnSm btnPrimary"
+                :disabled="busy || !feedbackText.trim() || !tweakPrompt.trim()"
+                @click="handleAiRefine"
+              >
+                <icon-sparkles :size="13" />
+                AI 优化提示词
+              </button>
+              <button
+                v-if="lastRefineUndo && !refining"
+                type="button"
+                class="studioBtn btnSm btnGhost"
+                title="还原为 AI 优化前的正负面提示词"
+                @click="undoAiRefine"
+              >
+                <icon-arrow-back-up :size="12" />
+                撤回优化
+              </button>
+            </div>
+            <span v-if="refineError" class="errorText aiRefineStatus">
+              {{ refineError }}<template v-if="lastRefineDurationMs !== null">（耗时 {{ formatDuration(lastRefineDurationMs) }}）</template>
+            </span>
+            <span v-else-if="refineSummary || lastRefineDurationMs !== null" class="mutedText aiRefineStatus num">
+              已优化<template v-if="lastRefineDurationMs !== null">（耗时 {{ formatDuration(lastRefineDurationMs) }}）</template>{{ refineSummary ? `：${refineSummary}` : "" }}
+            </span>
+          </div>
+
           <div class="fieldGroup">
-            <span class="fieldLabel">正向提示词</span>
+            <div class="fieldLabel">
+              <span>正向提示词</span>
+              <span class="mutedText num">{{ tweakPrompt.length }} 字</span>
+            </div>
             <textarea v-model="tweakPrompt" class="studioTextarea" rows="5" />
           </div>
-          <div v-if="batch.mode !== 'krea' && !isVideo" class="fieldGroup">
-            <span class="fieldLabel">反向提示词</span>
+          <div v-if="supportsNegative" class="fieldGroup">
+            <div class="fieldLabel">
+              <span>反向提示词</span>
+              <span class="mutedText num">{{ tweakNegative.length }} 字</span>
+            </div>
             <textarea v-model="tweakNegative" class="studioTextarea" rows="3" />
           </div>
           <paramsForm
@@ -130,7 +196,7 @@
           <button
             type="button"
             class="studioBtn btnPrimary"
-            :disabled="busy || !tweakPrompt.trim()"
+            :disabled="busy || refining || !tweakPrompt.trim()"
             @click="handleReroll(true)"
           >
             <icon-tool :size="14" />
@@ -167,18 +233,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
   IconAdjustmentsHorizontal,
+  IconArrowBackUp,
   IconCheck,
   IconColumns2,
   IconDice,
   IconPlayerStop,
+  IconSparkles,
   IconTool,
+  IconWand,
   IconX,
 } from "@tabler/icons-vue";
-import { mediaBatchAssetUrl, mediaFileUrl, mediaPreviewUrl } from "../api";
+import { mediaBatchAssetUrl, mediaFileUrl, mediaPreviewUrl, studioApi } from "../api";
+import { formatDuration } from "../naming";
 import type { WorkflowSchema } from "../types";
 import { useStudio } from "../useStudio";
 import paramsForm from "./paramsForm.vue";
@@ -206,11 +276,21 @@ const tweakParams = ref<Record<string, boolean | number>>({});
 const applyToBatch = ref(true);
 const discardPrevious = reactive({ image: true, video: false });
 const busy = ref(false);
+const feedbackText = ref("");
+const refining = ref(false);
+const refineElapsedMs = ref(0);
+const lastRefineDurationMs = ref<number | null>(null);
+const refineSummary = ref("");
+const refineError = ref("");
+const lastRefineUndo = ref<{ prompt: string; negative: string } | null>(null);
+const refineAbort = shallowRef<AbortController>();
+let refineTimer: number | null = null;
 const cacheBust = ref(Date.now());
 const curtainRef = ref<HTMLDivElement | null>(null);
 const dragging = ref(false);
 
 const isVideo = computed(() => batch.value?.mode === "h3");
+const supportsNegative = computed(() => Boolean(batch.value && batch.value.mode !== "krea" && !isVideo.value));
 const mediaKind = computed(() => (isVideo.value ? "video" : "image") as "video" | "image");
 const reviewJob = computed(() =>
   batch.value ? (batch.value.items.find(job => job.id === batch.value!.reviewJobId) ?? batch.value.items[0] ?? null) : null,
@@ -221,9 +301,30 @@ const schema = computed(() =>
     : undefined,
 );
 
+function stopRefineTimer() {
+  if (refineTimer !== null) {
+    window.clearInterval(refineTimer);
+    refineTimer = null;
+  }
+}
+
+function resetRefineState() {
+  refineAbort.value?.abort();
+  refineAbort.value = undefined;
+  stopRefineTimer();
+  refining.value = false;
+  feedbackText.value = "";
+  refineElapsedMs.value = 0;
+  lastRefineDurationMs.value = null;
+  refineSummary.value = "";
+  refineError.value = "";
+  lastRefineUndo.value = null;
+}
+
 watch(
   () => [batch.value?.id, batch.value?.state, reviewJob.value?.id, isVideo.value, schema.value] as const,
   () => {
+    resetRefineState();
     if (batch.value && reviewJob.value) {
       tweakPrompt.value = reviewJob.value.prompt;
       tweakNegative.value = reviewJob.value.negative || "";
@@ -235,6 +336,11 @@ watch(
   },
   { immediate: true },
 );
+
+onBeforeUnmount(() => {
+  refineAbort.value?.abort();
+  stopRefineTimer();
+});
 
 const remaining = computed(() => batch.value?.items.filter(j => j.status === "pending").length ?? 0);
 const isFailed = computed(() => batch.value?.state === "first_failed");
@@ -268,6 +374,69 @@ function onCurtainDown(e: PointerEvent) {
 
 function onCurtainMove(e: PointerEvent) {
   if (dragging.value) updateCurtain(e.clientX);
+}
+
+function stopAiRefine() {
+  refineAbort.value?.abort();
+}
+
+function undoAiRefine() {
+  if (!lastRefineUndo.value) return;
+  tweakPrompt.value = lastRefineUndo.value.prompt;
+  tweakNegative.value = lastRefineUndo.value.negative;
+  lastRefineUndo.value = null;
+  refineSummary.value = "";
+  pushToast({ kind: "info", text: "已撤回上次 AI 提示词优化" });
+}
+
+async function handleAiRefine() {
+  if (!batch.value || refining.value || busy.value) return;
+  const feedback = feedbackText.value.trim();
+  const currentPrompt = tweakPrompt.value.trim();
+  if (!feedback || !currentPrompt) return;
+
+  const controller = new AbortController();
+  refineAbort.value = controller;
+  refining.value = true;
+  refineError.value = "";
+  refineSummary.value = "";
+  const startedAt = performance.now();
+  refineElapsedMs.value = 0;
+  stopRefineTimer();
+  refineTimer = window.setInterval(() => {
+    refineElapsedMs.value = Math.round(performance.now() - startedAt);
+  }, 100);
+
+  const beforePrompt = tweakPrompt.value;
+  const beforeNegative = tweakNegative.value;
+  try {
+    const res = await studioApi.refinePrompt(
+      {
+        mode: batch.value.mode,
+        prompt: currentPrompt,
+        negative: supportsNegative.value ? tweakNegative.value : "",
+        feedback,
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return;
+    const elapsed = Math.round(performance.now() - startedAt);
+    lastRefineDurationMs.value = elapsed;
+    lastRefineUndo.value = { prompt: beforePrompt, negative: beforeNegative };
+    tweakPrompt.value = res.prompt;
+    if (supportsNegative.value) tweakNegative.value = res.negative;
+    refineSummary.value = res.summary || "";
+    pushToast({ kind: "success", text: `AI 已优化${supportsNegative.value ? "正负面" : ""}提示词（耗时 ${formatDuration(elapsed)}）` });
+  } catch (error) {
+    lastRefineDurationMs.value = Math.round(performance.now() - startedAt);
+    if (!controller.signal.aborted) {
+      refineError.value = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    stopRefineTimer();
+    if (refineAbort.value === controller) refineAbort.value = undefined;
+    refining.value = false;
+  }
 }
 
 async function handleApprove() {
@@ -407,6 +576,58 @@ async function handleCancel() {
   display: flex;
   flex-direction: column;
   gap: 12px;
+
+  .aiRefineBox {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--studioBorder);
+    background: var(--studioBgElevated);
+
+    .aiRefineHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+
+      .aiRefineTitle {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .aiRefineModel {
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    .aiFeedbackInput {
+      line-height: 1.55;
+      font-size: 12.5px;
+    }
+
+    .aiRefineActions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .aiRefineStatus {
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+  }
 
   .clickable {
     cursor: pointer;

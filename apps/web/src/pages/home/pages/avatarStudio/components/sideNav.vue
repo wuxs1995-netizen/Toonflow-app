@@ -47,6 +47,7 @@ import {
   IconListCheck,
   IconMovie,
   IconPhoto,
+  IconPhotoSearch,
   IconSettings,
   IconSparkles,
 } from "@tabler/icons-vue";
@@ -73,6 +74,7 @@ const navItems = computed<{ id: NavTab; label: string; icon: Component; badge?: 
   { id: "library", label: "人物库", icon: IconPhoto, badge: scan.value?.folders.length || undefined },
   { id: "create", label: "文生图工坊", icon: IconSparkles },
   { id: "storyboard", label: "分镜创作", icon: IconMovie },
+  { id: "imagePrompt", label: "图析提示词", icon: IconPhotoSearch },
   { id: "inbox", label: "候选收件箱", icon: IconInbox, badge: unpromotedInbox.value || undefined },
   { id: "recipes", label: "配方库", icon: IconBookmark, badge: recipes.value.length || undefined },
   { id: "queue", label: "队列与历史", icon: IconListCheck, badge: activeQueueCount.value || undefined, warn: hasReview.value },

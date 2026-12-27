@@ -9,6 +9,7 @@ import { ConflictError } from "./jobs";
 import { promoteVariant, resourcePath, softDeleteFile } from "./resources";
 import { textFolder } from "./textJobs";
 import type { ApprovalPolicy, BatchAsset, BatchJob, BatchJobInput, BatchMode, BatchRecord, BatchReference } from "./types";
+import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
 import { normalizeParams, workflowSchemas } from "./workflows";
 import { ensureDirectory, prepareFolder } from "./workspace";
 
@@ -117,6 +118,55 @@ export function createQueueEngine({
     });
   }
 
+  async function maybeAutoConcatBatch(batchId: string) {
+    const fresh = db.getBatch(batchId);
+    if (!fresh || fresh.mode !== "h3" || fresh.config.autoConcat !== true || fresh.config.mergedStoryboardVideo) return;
+    const savedJobs = fresh.items
+      .filter(j => j.status === "saved" && Boolean(j.folder) && Boolean(j.outputFile))
+      .sort((a, b) => a.seq - b.seq);
+    if (savedJobs.length < 2) return;
+    const folder = savedJobs[0]!.folder!;
+    if (!savedJobs.every(j => j.folder === folder)) return;
+
+    db.updateBatch(batchId, {
+      config: { ...fresh.config, stitchStatus: "running", stitchError: null },
+    });
+    emitQueue();
+
+    try {
+      const stitched = await concatH3Videos({
+        workspaceRoot: fresh.workspaceRoot,
+        folder,
+        filenames: savedJobs.map(j => j.outputFile),
+        batchId: fresh.id,
+        db,
+      });
+      const latest = db.getBatch(batchId) ?? fresh;
+      const prev = Array.isArray(latest.config.stitchedVideos)
+        ? (latest.config.stitchedVideos as StitchedVideoRecord[])
+        : [];
+      db.updateBatch(batchId, {
+        config: {
+          ...latest.config,
+          stitchStatus: "done",
+          stitchError: null,
+          stitchedVideos: [stitched, ...prev].slice(0, 20),
+        },
+      });
+      events?.emit("resources:changed", { root: fresh.workspaceRoot, folder, mode: "h3" });
+    } catch (error) {
+      const latest = db.getBatch(batchId) ?? fresh;
+      db.updateBatch(batchId, {
+        config: {
+          ...latest.config,
+          stitchStatus: "failed",
+          stitchError: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+    emitQueue();
+  }
+
   async function runBatch(batchId: string) {
     let batch = db.getBatch(batchId);
     if (!batch) return;
@@ -134,6 +184,7 @@ export function createQueueEngine({
       const pendingJobs = batch.items.filter(j => j.status === "pending");
       if (!pendingJobs.length) {
         const hasFailed = batch.items.some(j => j.status === "failed");
+        if (!hasFailed) await maybeAutoConcatBatch(batchId);
         db.updateBatch(batchId, {
           state: hasFailed ? "completed_with_errors" : "completed",
           finishedAt: Date.now(),
@@ -193,6 +244,7 @@ export function createQueueEngine({
       const remaining = batch.items.filter(j => j.status === "pending").length;
       if (remaining === 0) {
         const hasFailed = batch.items.some(j => j.status === "failed");
+        if (!hasFailed) await maybeAutoConcatBatch(batchId);
         db.updateBatch(batchId, {
           state: hasFailed ? "completed_with_errors" : "completed",
           finishedAt: Date.now(),

@@ -28,6 +28,15 @@ export const defaultStoryboardSystemPrompt = [
   "遵循用户指定的语言、画风和约束，默认中文，每条建议 100 至 180 字。",
 ].join("\n");
 
+export const defaultImageAnalyzeSystemPrompt = [
+  "你是图像场景解析与 Qwen 图生图提示词专家。仔细观察用户提供的参考图片，生成一段将「图片1中的人物」自然放入该图片场景中的完整中文正向提示词。",
+  "核心要求：",
+  "1. 人物替换原则：严格以「图片1中的人物」作为画面主角，明确保持图片1中人物的五官、脸型、发型、肤色与年龄特征一致；不要照搬或描写解析参考图中原人物的长相与五官特征。",
+  "2. 完整还原画面要素：准确描述解析图片中的景别与机位构图（远景/全景/中景/近景/特写、视角高度、构图比例与景深）、人物动作姿势与神态表情（站姿/坐姿/身体朝向/手势/视线方向）、服装穿搭与配饰细节（款式、颜色、材质）、具体场景环境与陈设道具（前景、中景、背景空间关系）、光线方向与色温氛围、以及整体拍摄风格与画质质感。",
+  "3. 若用户提供了额外补充要求（例如保留图片1原服装、调整光线或时间、指定语言或画风），优先按用户补充要求调整融合。",
+  "4. 输出规范：只输出可直接用于生图的纯净提示词正文（连贯自然描述，建议 120 至 260 字），不要输出标题、编号、分点列表、解释说明、引号包裹或 Markdown 代码块，画面无文字、无水印。",
+].join("\n");
+
 export const defaultH3MultiShotSystemPrompt = [
   "你是 MiniMax H3（Seed Hunter v3.6）多镜头分镜导演与视频提示词专家，负责把用户提供的多张分镜参考图（<Picture 1> 至 <Picture N>）编排成 1 条连续的多镜头 H3 结构化视频提示词。",
   "直接输出 1 条完整 H3 提示词正文，必须以 subject_definitions: 开头，不要添加 JSON 外壳、解释或 Markdown 代码块。",
@@ -473,4 +482,312 @@ export async function draftPrompts(
   ) as Error & { partialPrompts?: string[] };
   if (prompts.size > 0) insufficient.partialPrompts = [...prompts];
   throw insufficient;
+}
+
+export interface RefinePromptResult {
+  prompt: string;
+  negative: string;
+  summary: string;
+}
+
+function buildRefineSystemPrompt(mode: string): string {
+  if (mode === "h3") {
+    return [
+      "你是 MiniMax H3（Seed Hunter v3.6）视频提示词精修专家。",
+      "根据用户给出的修改反馈，在原 H3 提示词基础上做精准增量优化，保留未被要求改动的主体定义、参考图映射与镜头结构。",
+      "严格保留 H3 6 段英文键名（subject_definitions / summary / retention_analysis / detailed_description / overall_soundscape / non_diegetic_music）及 <Subject N>、<Picture N>、[Shot N]、(S1)：<d>...</d> 语法；H3 无独立反向提示词，所有需要避免的瑕疵以自然散文否定写入 detailed_description 末尾。",
+      "只输出严格合法的 JSON 对象，不要包含 Markdown 代码块或任何解释：{\"prompt\": \"优化后的完整 H3 提示词\", \"negative\": \"\", \"summary\": \"40字以内简述调整要点\"}。",
+    ].join("\n");
+  }
+  if (mode === "krea") {
+    return [
+      "你是 Krea2 文生图提示词精修专家。",
+      "根据用户对首张生成结果的反馈，在原正向提示词基础上做精准增量修改：保留原提示词中未被要求改动的人物特征、服饰、构图与画风，只针对用户反馈的问题补充、弱化或替换具体视觉描述（写可见画面细节，避免空泛形容词）。",
+      "Krea2 不使用反向提示词，negative 固定返回空字符串。",
+      "只输出严格合法的 JSON 对象，不要包含 Markdown 代码块或任何解释：{\"prompt\": \"优化后的完整正向提示词\", \"negative\": \"\", \"summary\": \"40字以内简述调整要点\"}。",
+    ].join("\n");
+  }
+  return [
+    "你是 Qwen 图像编辑提示词精修专家，专门根据首张出图效果与用户反馈，同时优化正向提示词与反向提示词。",
+    "原则：",
+    "1. 在原正向提示词与原反向提示词基础上做精准增量调整，保留未被用户指出的合理约束、人物身份保持要求与画面风格，不要推倒重写。",
+    "2. 用户希望增强、修正或调整的画面细节（如表情、光影、五官比例、肤质、构图、服饰、背景等），用清晰具体的视觉语言更新进正向提示词（prompt）。",
+    "3. 用户指出需要消除或避免的问题（如过度磨皮、畸形、杂乱背景、多余元素、色彩偏差、画质瑕疵等），提炼为简洁有效的负向词补充到反向提示词（negative），并清理与用户新诉求冲突的旧负向词。",
+    "4. 保持原有语言习惯（默认中文），不要在提示词中混入解释性说明。",
+    "只输出严格合法的 JSON 对象，不要包含 Markdown 代码块或任何解释：{\"prompt\": \"优化后的完整正向提示词\", \"negative\": \"优化后的完整反向提示词\", \"summary\": \"40字以内简述正负面提示词的调整要点\"}。",
+  ].join("\n");
+}
+
+function tryParseJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    try {
+      const parsed = JSON.parse(escapeJsonStringControlChars(raw));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function parseRefinedPrompt(content: unknown, supportsNegative: boolean, fallbackNegative: string): RefinePromptResult | null {
+  if (typeof content !== "string") return null;
+  const text = content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (!text) return null;
+
+  let obj: Record<string, unknown> | null = null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) obj = tryParseJsonObject(fenced[1].trim());
+  if (!obj) {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start >= 0 && end > start) obj = tryParseJsonObject(text.slice(start, end + 1));
+  }
+  if (!obj) return null;
+
+  const rawPrompt = obj.prompt ?? obj.positive ?? obj.positivePrompt ?? obj.positive_prompt;
+  if (typeof rawPrompt !== "string" || !rawPrompt.trim()) return null;
+
+  const rawNegative = obj.negative ?? obj.negativePrompt ?? obj.negative_prompt;
+  const negative = supportsNegative
+    ? (typeof rawNegative === "string" ? rawNegative.trim() : fallbackNegative)
+    : "";
+  const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+
+  return { prompt: rawPrompt.trim(), negative, summary };
+}
+
+export async function refinePrompts(
+  {
+    mode = "qwen",
+    prompt,
+    negative = "",
+    feedback,
+  }: {
+    mode?: string;
+    prompt: string;
+    negative?: string;
+    feedback: string;
+  },
+  {
+    readKey = readLocalKey,
+    fetchImpl = fetch,
+    config = defaultAiConfig,
+    apiKey,
+    signal,
+  }: {
+    readKey?: typeof readLocalKey;
+    fetchImpl?: typeof fetch;
+    config?: Partial<AiConfig>;
+    apiKey?: string | null;
+    signal?: AbortSignal;
+  } = {},
+): Promise<RefinePromptResult> {
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 16000) {
+    throw Object.assign(new Error("当前正向提示词无效"), { status: 400 });
+  }
+  if (typeof feedback !== "string" || !feedback.trim() || feedback.length > 4000) {
+    throw Object.assign(new Error("请填写 1 至 4000 字的优化反馈意见"), { status: 400 });
+  }
+  const cfg = normalizeAiConfig(config);
+  const supportsNegative = mode !== "krea" && mode !== "h3";
+
+  let key = "";
+  try {
+    key = await readKey(apiKey, cfg.endpoint);
+  } catch {
+    // 忽略本机 DPAPI 读取失败
+  }
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
+  if (!key && !isLocalEndpoint) {
+    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
+  }
+
+  const userLines = [
+    `【当前正向提示词】\n${prompt.trim()}`,
+    ...(supportsNegative ? [`【当前反向提示词】\n${negative.trim() || "（空）"}`] : []),
+    `【用户反馈与调整要求】\n${feedback.trim()}`,
+    "请按要求输出严格 JSON 对象。",
+  ];
+  const messages = [
+    { role: "system", content: buildRefineSystemPrompt(mode) },
+    { role: "user", content: userLines.join("\n\n") },
+  ];
+
+  signal?.throwIfAborted();
+  requireDirectModelAccess();
+  let response: Response;
+  let result: any;
+  const timeout = AbortSignal.timeout(120_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    response = await fetchImpl(cfg.endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: combined,
+      headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: Math.min(cfg.temperature, 0.7),
+        max_tokens: cfg.maxTokens,
+        stream: false,
+      }),
+    });
+    if (response.ok) result = await response.json();
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException("已取消优化", "AbortError");
+    if ((error as Error)?.name === "TimeoutError") throw Object.assign(new Error("AI 请求超时，请重试"), { status: 504 });
+    if (error instanceof SyntaxError) throw Object.assign(new Error("AI 服务响应格式错误，请重试"), { status: 502 });
+    throw Object.assign(new Error("无法连接 AI 服务，请检查网络"), { status: 502 });
+  }
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const text = (await response.text()).trim();
+      const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string };
+      detail = (parsed?.error?.message || parsed?.message || text).slice(0, 200);
+    } catch {
+      // 忽略解析失败
+    }
+    throw Object.assign(
+      new Error(`AI 服务请求失败，HTTP ${response.status}${detail ? `：${detail}` : ""}`),
+      { status: 502 },
+    );
+  }
+
+  const parsed = parseRefinedPrompt(result?.choices?.[0]?.message?.content, supportsNegative, negative.trim());
+  if (!parsed) {
+    throw Object.assign(new Error("AI 返回的优化结果格式无效，请重试"), { status: 502 });
+  }
+  return parsed;
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map(part => (typeof part === "string" ? part : typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : ""))
+      .join("\n");
+  }
+  return "";
+}
+
+function cleanPlainPrompt(raw: string): string {
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const fenced = withoutThink.match(/```(?:text|markdown|prompt)?\s*([\s\S]*?)```/i);
+  const body = (fenced?.[1] ?? withoutThink).trim();
+  return body.replace(/^[“"']+|[”"']+$/g, "").trim();
+}
+
+export async function analyzeImagePrompt(
+  {
+    imageMimeType,
+    imageBase64,
+    requirement = "",
+    systemPrompt = defaultImageAnalyzeSystemPrompt,
+  }: {
+    imageMimeType: string;
+    imageBase64: string;
+    requirement?: string;
+    systemPrompt?: string;
+  },
+  {
+    readKey = readLocalKey,
+    fetchImpl = fetch,
+    config = defaultAiConfig,
+    apiKey,
+    signal,
+  }: {
+    readKey?: typeof readLocalKey;
+    fetchImpl?: typeof fetch;
+    config?: Partial<AiConfig>;
+    apiKey?: string | null;
+    signal?: AbortSignal;
+  } = {},
+): Promise<{ prompt: string }> {
+  validateSystemPrompt(systemPrompt);
+  if (typeof requirement !== "string" || requirement.length > 4000) {
+    throw Object.assign(new Error("补充要求不能超过 4000 个字符"), { status: 400 });
+  }
+  const cfg = normalizeAiConfig(config);
+
+  let key = "";
+  try {
+    key = await readKey(apiKey, cfg.endpoint);
+  } catch {
+    // 忽略本机 DPAPI 读取失败
+  }
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
+  if (!key && !isLocalEndpoint) {
+    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
+  }
+
+  const userText = requirement.trim()
+    ? `请根据这张图片解析并生成提示词。\n补充要求：${requirement.trim()}`
+    : "请根据这张图片解析并生成提示词。";
+  const messages = [
+    { role: "system", content: systemPrompt },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: userText },
+        { type: "image_url", image_url: { url: `data:${imageMimeType};base64,${imageBase64}` } },
+      ],
+    },
+  ];
+
+  signal?.throwIfAborted();
+  requireDirectModelAccess();
+  let response: Response;
+  let result: any;
+  const timeout = AbortSignal.timeout(120_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    response = await fetchImpl(cfg.endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: combined,
+      headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: Math.min(cfg.temperature, 0.7),
+        max_tokens: cfg.maxTokens,
+        stream: false,
+      }),
+    });
+    if (response.ok) result = await response.json();
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException("已取消解析", "AbortError");
+    if ((error as Error)?.name === "TimeoutError") throw Object.assign(new Error("AI 解析超时，请重试"), { status: 504 });
+    if (error instanceof SyntaxError) throw Object.assign(new Error("AI 服务响应格式错误，请重试"), { status: 502 });
+    throw Object.assign(new Error("无法连接 AI 服务，请检查网络"), { status: 502 });
+  }
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const text = (await response.text()).trim();
+      const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string };
+      detail = (parsed?.error?.message || parsed?.message || text).slice(0, 240);
+    } catch {
+      // 忽略解析失败
+    }
+    throw Object.assign(
+      new Error(`AI 识图解析失败，HTTP ${response.status}${detail ? `：${detail}` : ""}`),
+      { status: 502 },
+    );
+  }
+
+  const prompt = cleanPlainPrompt(extractMessageText(result?.choices?.[0]?.message?.content));
+  if (!prompt) {
+    throw Object.assign(new Error("AI 未返回有效的提示词内容，请确认当前模型支持图片识别后重试"), { status: 502 });
+  }
+  return { prompt };
 }

@@ -538,6 +538,72 @@
               :style="{ width: `${Math.round((h3PromptProgress.done / h3PromptProgress.total) * 100)}%` }"
             />
           </div>
+
+          <div v-if="allPerShotSavedVideos.length > 0 || stitchedVideos.length > 0 || autoStitchingBatch || latestStitchError" class="mergedVideoList">
+            <div class="mergedVideoListHead stitchHeadRow">
+              <div class="stitchHeadLeft">
+                <strong>逐镜拼接成片 ({{ stitchedVideos.length }})</strong>
+                <span class="mutedText num">
+                  已出单镜视频 {{ allPerShotSavedVideos.length }} 条 · 当前勾选 {{ selectedPerShotSavedVideos.length }} 条
+                </span>
+                <span v-if="autoStitchingBatch" class="studioTag info">正在自动拼接中…</span>
+              </div>
+              <div class="stitchHeadOps">
+                <button
+                  v-if="concatting"
+                  type="button"
+                  class="studioBtn btnSm btnDanger"
+                  @click="stopConcatVideos"
+                >
+                  <icon-player-stop :size="12" />
+                  停止拼接 ({{ formatDuration(concatLiveMs) }})
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="studioBtn btnSm btnPrimary"
+                  :disabled="concatTargets.length < 2 || Boolean(autoStitchingBatch)"
+                  title="将已生成的逐镜视频按分镜顺序拼接为 1 条完整 MP4"
+                  @click="handleManualConcat"
+                >
+                  <icon-movie :size="13" />
+                  {{ selectedPerShotSavedVideos.length >= 2
+                    ? `拼接已选镜头视频 (${selectedPerShotSavedVideos.length} 条)`
+                    : `拼接全部已出视频 (${allPerShotSavedVideos.length} 条)` }}
+                </button>
+              </div>
+            </div>
+
+            <span v-if="concatError || latestStitchError" class="errorText stitchErrText">
+              拼接失败：{{ concatError || latestStitchError }}
+            </span>
+
+            <div v-for="item in stitchedVideos" :key="item.id" class="mergedVideoRow">
+              <div class="mergedVideoInfo">
+                <span class="studioTag accent">拼接成片</span>
+                <strong class="mono">{{ item.filename }}</strong>
+                <span class="mutedText num">
+                  {{ item.clipCount }} 镜拼接 · {{ item.width }}×{{ item.height }} · 拼接耗时 {{ formatDuration(item.durationMs) }}
+                </span>
+                <span class="mutedText num">{{ formatTime(item.createdAt) }}</span>
+              </div>
+              <div class="mergedVideoOps">
+                <button
+                  type="button"
+                  class="studioBtn btnSm btnPrimary"
+                  @click="playingVideo = { root: selectedBatch.workspaceRoot, job: toPlayableStitched(item) }"
+                >
+                  <icon-player-play :size="12" />
+                  播放成片
+                </button>
+                <videoResult
+                  variant="download"
+                  :root="selectedBatch.workspaceRoot"
+                  :job="toPlayableStitched(item)"
+                />
+              </div>
+            </div>
+          </div>
         </template>
 
         <div class="h3ConfigGrid">
@@ -577,10 +643,17 @@
               <span v-if="!h3SeedCheck.ok" class="errorText">{{ h3SeedCheck.message }}</span>
             </div>
 
+            <label v-if="videoGenMode === 'perShot'" class="autoConcatRow">
+              <input v-model="autoConcatPerShot" type="checkbox" class="autoConcatCheckbox" />
+              <span>全部镜头生成完成后自动按顺序拼接为 1 条完整视频</span>
+            </label>
+
             <span class="mutedText mono saveHint">
               {{ videoGenMode === "merged"
                 ? `合并视频将保存至：${batchOutputFolder(selectedBatch)}/分镜合集_{时间}.mp4`
-                : `视频将与分镜图保存在同一目录：${batchOutputFolder(selectedBatch)}/01.mp4…（重名自动编号）` }}
+                : autoConcatPerShot && selectedSavedJobs.length >= 2
+                  ? `单镜保存至 ${batchOutputFolder(selectedBatch)}/01.mp4…，全部完成后自动拼接为 分镜拼接_{时间}.mp4`
+                  : `视频将与分镜图保存在同一目录：${batchOutputFolder(selectedBatch)}/01.mp4…（重名自动编号）` }}
             </span>
           </div>
 
@@ -867,7 +940,7 @@
         <div class="modalHead">
           <div class="videoModalHeadLeft">
             <span class="mono videoModalTitle">{{ playingVideo.job.folder }}/{{ playingVideo.job.outputFile }}</span>
-            <span v-if="playingVideo.job.durationMs !== null" class="studioTag num">
+            <span v-if="playingVideo.job.durationMs !== null && playingVideo.job.durationMs !== undefined" class="studioTag num">
               耗时 {{ formatDuration(playingVideo.job.durationMs) }}
             </span>
           </div>
@@ -901,6 +974,7 @@ import {
   IconDice,
   IconEdit,
   IconEye,
+  IconMovie,
   IconPlayerPlay,
   IconPlayerStop,
   IconRotate,
@@ -912,12 +986,12 @@ import {
 import { mediaBatchAssetUrl, mediaFileUrl, studioApi } from "../api";
 import { formatDuration, formatTime } from "../naming";
 import { resolveStylePreset, storyboardStylePresets } from "../stylePresets";
-import type { ApprovalPolicy, BatchJob, BatchRecord, LightboxItem, WorkflowSchema } from "../types";
+import type { ApprovalPolicy, BatchJob, BatchRecord, LightboxItem, StitchedVideoRecord, WorkflowSchema } from "../types";
 import { useStudio } from "../useStudio";
 import cachedImage from "./cachedImage.vue";
 import h3ModelStatus from "./h3ModelStatus.vue";
 import paramsForm from "./paramsForm.vue";
-import videoResult from "./videoResult.vue";
+import videoResult, { type VideoPlayable } from "./videoResult.vue";
 
 const props = withDefaults(defineProps<{
   activeBatchId: string;
@@ -937,6 +1011,7 @@ const {
   bootstrap,
   currentRoot,
   batches,
+  refreshBatches,
   setRecipes,
   enqueueBatch,
   controlBatch,
@@ -981,7 +1056,12 @@ const h3SizeVal = ref("1056x608");
 const h3SizeLocked = ref(false);
 const h3SeedText = ref("");
 const h3ApprovalPolicy = ref<ApprovalPolicy>(bootstrap.value?.defaultApprovalPolicy || "first");
+const autoConcatPerShot = ref(true);
 const submittingH3 = ref(false);
+const concatting = ref(false);
+const concatStartedAt = ref<number | null>(null);
+const concatError = ref("");
+const concatAbort = shallowRef<AbortController>();
 
 const videoStyleId = ref(props.defaultStylePresetId || "none");
 const videoCustomStyle = ref(props.defaultCustomStyle || "");
@@ -1006,7 +1086,7 @@ const h3PromptAbort = shallowRef<AbortController>();
 const nowTick = ref(Date.now());
 const runningJobStarts = new Map<string, number>();
 let liveTickTimer: number | null = null;
-const playingVideo = ref<{ root: string; job: BatchJob } | null>(null);
+const playingVideo = ref<{ root: string; job: VideoPlayable } | null>(null);
 const regeneratingJobId = ref<string | null>(null);
 const regenModal = ref<{
   batch: BatchRecord;
@@ -1038,6 +1118,10 @@ const h3PromptLiveMs = computed(() =>
   h3PromptStartedAt.value !== null ? Math.max(0, nowTick.value - h3PromptStartedAt.value) : 0,
 );
 
+const concatLiveMs = computed(() =>
+  concatStartedAt.value !== null ? Math.max(0, nowTick.value - concatStartedAt.value) : 0,
+);
+
 const storyboardTotalDurationMs = computed(() =>
   (selectedBatch.value?.items ?? []).reduce((sum, job) => sum + (job.durationMs ?? 0), 0),
 );
@@ -1056,7 +1140,7 @@ function jobDurationText(job: BatchJob): string {
 }
 
 function syncLiveTimer() {
-  const active = runningJobStarts.size > 0 || generatingH3Prompts.value;
+  const active = runningJobStarts.size > 0 || generatingH3Prompts.value || concatting.value;
   if (active && liveTickTimer === null) {
     nowTick.value = Date.now();
     liveTickTimer = window.setInterval(() => {
@@ -1089,6 +1173,7 @@ onMounted(() => window.addEventListener("keydown", onKeyDown));
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
   h3PromptAbort.value?.abort();
+  concatAbort.value?.abort();
   if (liveTickTimer !== null) {
     window.clearInterval(liveTickTimer);
     liveTickTimer = null;
@@ -1299,6 +1384,61 @@ const savedVideoCount = computed(() => {
   return singleSaved + mergedSaved;
 });
 
+const allPerShotSavedVideos = computed(() => {
+  const out: { shotJob: BatchJob; videoJob: BatchJob }[] = [];
+  for (const job of selectedBatch.value?.items ?? []) {
+    const v = latestVideoForJob(job)?.job;
+    if (v && v.status === "saved" && v.folder) out.push({ shotJob: job, videoJob: v });
+  }
+  return out;
+});
+
+const selectedPerShotSavedVideos = computed(() =>
+  allPerShotSavedVideos.value.filter(entry => selectedJobIds.value.has(entry.shotJob.id)),
+);
+
+const concatTargets = computed(() =>
+  selectedPerShotSavedVideos.value.length >= 2 ? selectedPerShotSavedVideos.value : allPerShotSavedVideos.value,
+);
+
+const stitchedVideos = computed<StitchedVideoRecord[]>(() => {
+  const map = new Map<string, StitchedVideoRecord>();
+  const collect = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const raw of list) {
+      if (raw && typeof raw === "object" && typeof (raw as StitchedVideoRecord).id === "string") {
+        const rec = raw as StitchedVideoRecord;
+        map.set(rec.id, rec);
+      }
+    }
+  };
+  collect(selectedBatch.value?.config.stitchedVideos);
+  for (const h3Batch of h3BatchesForCurrent.value) {
+    collect(h3Batch.config.stitchedVideos);
+  }
+  return [...map.values()].sort((a, b) => b.createdAt - a.createdAt);
+});
+
+const autoStitchingBatch = computed(() =>
+  h3BatchesForCurrent.value.find(b => b.config.stitchStatus === "running") ?? null,
+);
+
+const latestStitchError = computed(() => {
+  const ordered = [...h3BatchesForCurrent.value].sort((a, b) => b.createdAt - a.createdAt);
+  const failed = ordered.find(b => b.config.stitchStatus === "failed" && b.config.stitchError);
+  return failed?.config.stitchError ?? "";
+});
+
+function toPlayableStitched(item: StitchedVideoRecord): VideoPlayable {
+  return {
+    folder: item.folder,
+    outputFile: item.filename,
+    createdAt: item.createdAt,
+    finishedAt: item.createdAt,
+    durationMs: item.durationMs,
+  };
+}
+
 const missingH3PromptJobs = computed(() => selectedSavedJobs.value.filter(j => !h3Prompts[j.id]?.trim()));
 
 const groupedImageSizes = computed(() => {
@@ -1432,8 +1572,9 @@ const h3SubmitButtonText = computed(() => {
   if (videoGenMode.value === "merged") {
     return `上传 ${count} 张分镜图并用 H3 生成合并视频`;
   }
-  if (count > 1 && h3ApprovalPolicy.value === "first") return `生成分镜视频（首条审核 · 共 ${count} 条）`;
-  return `使用 H3 逐镜生成视频（${count} 条）`;
+  const suffix = autoConcatPerShot.value && count >= 2 ? "并拼接" : "";
+  if (count > 1 && h3ApprovalPolicy.value === "first") return `逐镜生成${suffix}（首条审核 · 共 ${count} 条）`;
+  return `使用 H3 逐镜生成${suffix}（${count} 条）`;
 });
 
 function onSelectVideoStyle(id: string) {
@@ -1876,6 +2017,55 @@ function stopGenerateH3Prompts() {
   h3PromptAbort.value?.abort();
 }
 
+function stopConcatVideos() {
+  concatAbort.value?.abort();
+}
+
+async function handleManualConcat() {
+  const batch = selectedBatch.value;
+  const targets = concatTargets.value;
+  if (!batch || targets.length < 2 || concatting.value) return;
+  const folder = targets[0]!.videoJob.folder!;
+  if (!targets.every(t => t.videoJob.folder === folder)) {
+    pushToast({ kind: "error", text: "所选镜头视频不在同一目录中，无法直接拼接" });
+    return;
+  }
+  const controller = new AbortController();
+  concatAbort.value = controller;
+  concatting.value = true;
+  concatError.value = "";
+  concatStartedAt.value = Date.now();
+  syncLiveTimer();
+  try {
+    const res = await studioApi.concatVideos(
+      {
+        root: batch.workspaceRoot,
+        folder,
+        filenames: targets.map(t => t.videoJob.outputFile),
+        sourceStoryboardBatchId: batch.id,
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return;
+    await refreshBatches();
+    pushToast({
+      kind: "success",
+      text: `已将 ${res.stitched.clipCount} 条视频拼接为 ${res.stitched.filename}（耗时 ${formatDuration(res.stitched.durationMs)}）`,
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      const msg = error instanceof Error ? error.message : String(error);
+      concatError.value = msg;
+      pushToast({ kind: "error", text: msg });
+    }
+  } finally {
+    if (concatAbort.value === controller) concatAbort.value = undefined;
+    concatting.value = false;
+    concatStartedAt.value = null;
+    syncLiveTimer();
+  }
+}
+
 async function handleSubmitH3Videos() {
   const batch = selectedBatch.value;
   if (!batch || !canSubmitH3.value) return;
@@ -1920,12 +2110,14 @@ async function handleSubmitH3Videos() {
       referenceFile: job.outputFile,
       prompt: h3Prompts[job.id]!.trim(),
     }));
+    const willAutoConcat = autoConcatPerShot.value && shots.length >= 2;
     await enqueueBatch({
       mode: "h3",
       root: batch.workspaceRoot,
       sourceBatchId: batch.id,
+      autoConcat: willAutoConcat,
       ...(stylePayload ? { stylePreset: stylePayload } : {}),
-      title: `H3 分镜视频 · ${batchOutputFolder(batch).split("/").at(-1) || batch.title} (${shots.length} 条)`,
+      title: `H3 分镜视频 · ${batchOutputFolder(batch).split("/").at(-1) || batch.title} (${shots.length} 条${willAutoConcat ? " · 自动拼接" : ""})`,
       width: h3Width.value,
       height: h3Height.value,
       seed: h3SeedCheck.value.value,
@@ -1933,7 +2125,12 @@ async function handleSubmitH3Videos() {
       params: h3Params.value,
       shots,
     });
-    pushToast({ kind: "success", text: `已将 ${shots.length} 条 H3 分镜视频任务加入执行队列` });
+    pushToast({
+      kind: "success",
+      text: willAutoConcat
+        ? `已将 ${shots.length} 条 H3 分镜视频加入队列，全部完成后将自动拼接为完整视频`
+        : `已将 ${shots.length} 条 H3 分镜视频任务加入执行队列`,
+    });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
@@ -2397,6 +2594,27 @@ async function retryFailedBatch(batchId: string) {
 
       .mergedVideoListHead {
         font-size: 13px;
+
+        &.stitchHeadRow {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+
+          .stitchHeadLeft,
+          .stitchHeadOps {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+          }
+        }
+      }
+
+      .stitchErrText {
+        font-size: 12px;
+        overflow-wrap: anywhere;
       }
 
       .mergedVideoRow {
@@ -2434,6 +2652,21 @@ async function retryFailedBatch(batchId: string) {
         .saveHint {
           font-size: 12px;
           overflow-wrap: anywhere;
+        }
+
+        .autoConcatRow {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          cursor: pointer;
+          font-size: 12.5px;
+
+          .autoConcatCheckbox {
+            width: 15px;
+            height: 15px;
+            accent-color: var(--studioAccent);
+            flex-shrink: 0;
+          }
         }
       }
     }

@@ -20,6 +20,7 @@ export default router.post(
     aiApiKey: z.string().optional(),
     defaultApprovalPolicy: z.enum(["first", "none", "every"]).optional(),
     storyboardSystemPrompt: z.string().max(16000).nullable().optional(),
+    imageAnalyzeSystemPrompt: z.string().max(16000).nullable().optional(),
   }),
   async (req, res) => {
     if ((req.body.aiConfig !== undefined || req.body.aiApiKey !== undefined) && !u.workspace.isLocalWorkspaceRequest(req)) {

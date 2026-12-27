@@ -20,6 +20,7 @@
           <libraryView v-show="studio.tab.value === 'library'" />
           <createView v-show="studio.tab.value === 'create'" />
           <storyboardView v-show="studio.tab.value === 'storyboard'" />
+          <imagePromptView v-show="studio.tab.value === 'imagePrompt'" />
           <inboxView v-if="studio.tab.value === 'inbox'" :key="studio.currentRoot.value" />
           <recipesView v-if="studio.tab.value === 'recipes'" />
           <queueView v-if="studio.tab.value === 'queue'" />
@@ -72,6 +73,7 @@ import topBar from "./components/topBar.vue";
 import type { ToastMessage } from "./types";
 import { createStudioContext, provideStudioContext } from "./useStudio";
 import createView from "./views/createView.vue";
+import imagePromptView from "./views/imagePromptView.vue";
 import inboxView from "./views/inboxView.vue";
 import libraryView from "./views/libraryView.vue";
 import queueView from "./views/queueView.vue";
