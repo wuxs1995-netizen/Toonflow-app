@@ -272,7 +272,8 @@
     "apps/web/src/components/agent/index.vue",
     "apps/web/src/lib/i18n.ts",
     "apps/web/src/pages/hello/index.vue",
-    "apps/web/src/pages/home/pages/explore/publishWorkDialog.vue"
+    "apps/web/src/pages/home/pages/explore/publishWorkDialog.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "保存": [
     "apps/web/src/components/agent/automationDialog.vue",
@@ -806,7 +807,8 @@
   "已复制": [
     "apps/web/src/components/agent/conversation.vue",
     "apps/web/src/components/settings/panels/deviceLink/index.vue",
-    "apps/web/src/lib/i18n.ts"
+    "apps/web/src/lib/i18n.ts",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "复制失败，请重试": [
     "apps/web/src/components/agent/conversation.vue"
@@ -3268,6 +3270,7 @@
     "apps/web/src/components/settings/panels/deviceLink/index.vue",
     "apps/web/src/components/settings/panels/mcp/index.vue",
     "apps/web/src/lib/i18n.ts",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue",
     "apps/web/src/pages/workspace/panels/document/components/fileTree.vue",
     "apps/desktop/src/index.ts"
   ],
@@ -4578,7 +4581,8 @@
   ],
   "复制失败": [
     "apps/web/src/components/settings/panels/mediaModel/providerAgentDialog.vue",
-    "apps/web/src/components/singleAgentDialog.vue"
+    "apps/web/src/components/singleAgentDialog.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "生成费用提醒": [
     "apps/web/src/components/settings/panels/mediaModel/providerCostFields.vue"
@@ -4606,7 +4610,8 @@
   ],
   "提示词": [
     "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue",
-    "apps/web/src/pages/home/pages/explore/exploreProcess.vue"
+    "apps/web/src/pages/home/pages/explore/exploreProcess.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "测试提示词": [
     "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue"
@@ -4690,7 +4695,8 @@
     "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue"
   ],
   "停止": [
-    "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue"
+    "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "开始测试": [
     "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue"
@@ -6977,7 +6983,8 @@
     "apps/web/src/lib/i18n.ts"
   ],
   "重新生成": [
-    "apps/web/src/lib/i18n.ts"
+    "apps/web/src/lib/i18n.ts",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "点赞": [
     "apps/web/src/lib/i18n.ts"
@@ -7286,6 +7293,10 @@
     "apps/web/src/pages/home/pages/explore/index.vue",
     "apps/web/src/pages/home/pages/home/index.vue"
   ],
+  "提示词生成器": [
+    "apps/web/src/pages/home/index.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
+  ],
   "当前设备不支持该设置项": [
     "apps/web/src/pages/home/index.vue"
   ],
@@ -7309,6 +7320,13 @@
   ],
   "无法打开项目，请重试": [
     "apps/web/src/pages/home/index.vue"
+  ],
+  "生成提示词": [
+    "apps/web/src/pages/home/pages/avatarStudio/components/promptGenerator.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
+  ],
+  "应用提示词": [
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "该文件夹不为空，请重新选择空文件夹；已有项目请使用“新建项目”入口或点击项目列表打开。": [
     "apps/web/src/pages/home/index.vue"
@@ -7543,7 +7561,8 @@
     "apps/web/src/pages/home/pages/home/index.vue"
   ],
   "创作描述": [
-    "apps/web/src/pages/home/pages/home/index.vue"
+    "apps/web/src/pages/home/pages/home/index.vue",
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue"
   ],
   "发送": [
     "apps/web/src/pages/home/pages/home/index.vue"
@@ -10087,6 +10106,10 @@
     "apps/server/src/routes/assets/save.ts",
     "apps/server/src/routes/workspaces/files/write.ts"
   ],
+  "仅允许本机页面使用 AI 提示词服务": [
+    "apps/server/src/routes/avatarStudio/ai/draft.ts",
+    "apps/server/src/routes/avatarStudio/settings/save.ts"
+  ],
   "统计时间格式不正确": [
     "apps/server/src/routes/channel/account/getUsageStatistics.ts",
     "apps/server/src/utils/channel/toonflow.ts"
@@ -11915,6 +11938,7 @@
     "apps/server/src/utils/media/generation.ts"
   ],
   "生成结果为空": [
+    "apps/web/src/pages/home/pages/promptGenerator/index.vue",
     "apps/server/src/utils/media/generation.ts"
   ],
   "供应商返回的媒体类型不正确": [

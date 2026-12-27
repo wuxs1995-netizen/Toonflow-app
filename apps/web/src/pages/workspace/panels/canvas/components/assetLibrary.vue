@@ -1,6 +1,6 @@
 <template>
-  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :assetUrl="assetUrl" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="fileInput?.click()" @startFolder="startFolder" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="startAssetDrag" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
-  <el-card v-else-if="visible" class="assetLibrary" shadow="never" :bodyStyle="{ padding: '8px' }" role="region" aria-label="素材库" @dblclick.stop>
+  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :assetUrl="assetUrl" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="fileInput?.click()" @dropFiles="uploadLocalFiles" @startFolder="startFolder" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="startAssetDrag" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
+  <el-card v-else-if="visible" class="assetLibrary" :class="{ dropActive: libraryDragOver && !uploading }" shadow="never" :bodyStyle="{ padding: '8px' }" role="region" aria-label="素材库" @dblclick.stop @dragover="onLibraryDragOver" @dragleave="onLibraryDragLeave" @drop="onLibraryDrop">
     <div class="libraryToolbar">
       <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索素材" aria-label="搜索素材" clearable @keydown.esc.stop="searchQuery = ''" />
       <el-button class="toolbarButton" text :icon="IconUpload" title="本地上传" aria-label="本地上传" :loading="uploading" :disabled="loading || newFolderParent !== undefined" @click="fileInput?.click()" />
@@ -123,6 +123,7 @@ const saving = ref(false);
 const entries = ref<AssetEntry[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
+const libraryDragOver = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const folder = ref(".");
 const assetName = ref("");
@@ -293,11 +294,8 @@ function showError(error: unknown, name?: string) {
   ElMessage.error(name ? `${name}：${message}` : message);
 }
 
-async function uploadFiles(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = "";
-  if (!files.length || uploading.value) return;
+async function uploadLocalFiles(files: File[]) {
+  if (!files.length || uploading.value || props.canSelect || loading.value || newFolderParent.value !== undefined) return;
   const directory = folder.value;
   let uploaded = 0;
   uploading.value = true;
@@ -319,6 +317,40 @@ async function uploadFiles(event: Event) {
   } finally {
     uploading.value = false;
   }
+}
+
+async function uploadFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  await uploadLocalFiles(files);
+}
+
+function isExternalFileDrag(event: DragEvent) {
+  const types = event.dataTransfer?.types;
+  return Boolean(types?.includes("Files") && !types.includes("application/toonflow-asset"));
+}
+
+function onLibraryDragOver(event: DragEvent) {
+  if (props.canSelect || uploading.value || loading.value || newFolderParent.value !== undefined || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  libraryDragOver.value = true;
+}
+
+function onLibraryDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  libraryDragOver.value = false;
+}
+
+async function onLibraryDrop(event: DragEvent) {
+  libraryDragOver.value = false;
+  if (props.canSelect || uploading.value || loading.value || newFolderParent.value !== undefined || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  await uploadLocalFiles(Array.from(event.dataTransfer?.files ?? []));
 }
 
 watch(visible, opened => {
@@ -455,6 +487,12 @@ defineExpose({ openSave, chooseFolder });
 .assetLibrary {
   width: min(320px, calc(100vw - 30px));
   max-height: calc(100dvh - 140px);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+
+  &.dropActive {
+    border-color: var(--el-color-primary);
+    background: var(--el-color-primary-light-9);
+  }
 
   :deep(.el-card__body) {
     display: flex;

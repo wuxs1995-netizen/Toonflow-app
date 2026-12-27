@@ -1,0 +1,227 @@
+{
+  "8": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "95",
+        0
+      ],
+      "vae": [
+        "39",
+        0
+      ]
+    }
+  },
+  "38": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    }
+  },
+  "39": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    }
+  },
+  "56": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "avatars/avatar",
+      "images": [
+        "83",
+        0
+      ]
+    }
+  },
+  "62": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    }
+  },
+  "64": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": {
+      "prompt": "请以参考图中的人物为原型，制作一张正方形社交头像。保持人物的五官、脸型、发型、肤色、年龄特征和原图画风。单人正面头肩近景，穿简洁得体的高领上衣，神态自然，目视镜头。柔和自然光，浅色纯净背景。脸部清晰居中，完整保留发顶和下巴，四周留出适合圆形头像裁切的空间。画面无文字、无水印。",
+      "negative_prompt": "blurry, distorted face, different person, multiple people, cropped head, text, watermark, nudity, exposed chest, low quality",
+      "resolution": 1024,
+      "clip": [
+        "38",
+        0
+      ],
+      "images.image_1": [
+        "74",
+        0
+      ],
+      "vae": [
+        "39",
+        0
+      ]
+    }
+  },
+  "74": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": ""
+    }
+  },
+  "80": {
+    "class_type": "SAMLoader",
+    "inputs": {
+      "model_name": "sam_vit_b_01ec64.pth",
+      "device_mode": "Prefer GPU"
+    }
+  },
+  "81": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/face_yolov8m.pt"
+    }
+  },
+  "83": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "guide_size": 1024,
+      "guide_size_for": false,
+      "max_size": 1024,
+      "seed": 674025021604975,
+      "steps": 15,
+      "cfg": 2,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "beta",
+      "denoise": 0.45,
+      "feather": 15,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 15,
+      "bbox_crop_factor": 2.5,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 10,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "89",
+        0
+      ],
+      "model": [
+        "93",
+        0
+      ],
+      "clip": [
+        "38",
+        0
+      ],
+      "vae": [
+        "39",
+        0
+      ],
+      "positive": [
+        "64",
+        0
+      ],
+      "negative": [
+        "64",
+        1
+      ],
+      "bbox_detector": [
+        "81",
+        0
+      ],
+      "sam_model_opt": [
+        "80",
+        0
+      ]
+    }
+  },
+  "89": {
+    "class_type": "SplitImageWithAlpha",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ]
+    }
+  },
+  "93": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "qwen-image-2.1-UC-int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "95": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 0,
+      "steps": 40,
+      "cfg": 3,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "beta",
+      "start_at_step": 23,
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "93",
+        0
+      ],
+      "positive": [
+        "64",
+        0
+      ],
+      "negative": [
+        "64",
+        1
+      ],
+      "latent_image": [
+        "96",
+        0
+      ]
+    }
+  },
+  "96": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 0,
+      "steps": 40,
+      "cfg": 1,
+      "sampler_name": "euler_ancestral",
+      "scheduler": "beta",
+      "start_at_step": 0,
+      "end_at_step": 23,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "93",
+        0
+      ],
+      "positive": [
+        "64",
+        0
+      ],
+      "negative": [
+        "64",
+        1
+      ],
+      "latent_image": [
+        "62",
+        0
+      ]
+    }
+  }
+}

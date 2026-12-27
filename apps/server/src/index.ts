@@ -39,6 +39,8 @@ const server = app.listen(realPort, async (error?: Error) => {
 async function shutdown() {
   server.close();
   await stopAutomations();
+  const { shutdownAvatarStudio } = await import("./utils/avatarStudio");
+  await shutdownAvatarStudio().catch(() => {});
   process.exit(0);
 }
 process.once("SIGINT", shutdown);

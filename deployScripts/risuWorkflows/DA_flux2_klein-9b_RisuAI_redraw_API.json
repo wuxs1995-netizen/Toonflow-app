@@ -1,0 +1,849 @@
+{
+  "125": {
+    "inputs": {
+      "clip_name": "qwen_3_8b_fp8mixed.safetensors",
+      "type": "flux2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "加载CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "127": {
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "加载VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "160": {
+    "inputs": {
+      "__lm_autocomplete_meta_text": {
+        "version": 1,
+        "textWidgetName": "text"
+      },
+      "text": "<lora:lenovo_flux9:1.00>",
+      "loras": {
+        "__value__": [
+          {
+            "name": "lenovo_flux9",
+            "strength": "1.00",
+            "clipStrength": "1.00",
+            "active": true,
+            "expanded": false,
+            "selected": false,
+            "locked": false
+          }
+        ]
+      },
+      "model": [
+        "1576:1534",
+        0
+      ]
+    },
+    "class_type": "Lora Loader (LoraManager)",
+    "_meta": {
+      "title": "LoRA 加载器 (LoraManager)",
+      "cnr_id": "comfyui-lora-manager",
+      "ver": "0.9.13"
+    }
+  },
+  "216": {
+    "inputs": {
+      "group_mode": false,
+      "default_active": true,
+      "allow_strength_adjustment": true,
+      "toggle_trigger_words": {
+        "__value__": []
+      },
+      "orinalMessage": "",
+      "trigger_groups": "[]",
+      "trigger_words": [
+        "160",
+        2
+      ]
+    },
+    "class_type": "TriggerWord Toggle (LoraManager)",
+    "_meta": {
+      "title": "触发词开关 (LoraManager)",
+      "cnr_id": "comfyui-lora-manager",
+      "ver": "0.9.13"
+    }
+  },
+  "1135": {
+    "inputs": {
+      "selected_styles": "",
+      "database": "__all__",
+      "ui_state": "{\"selected_styles\":[],\"selected_database\":\"__all__\"}",
+      "style_gallery_widget": "",
+      "positive": [
+        "1489",
+        0
+      ]
+    },
+    "class_type": "DA_StyleSelector",
+    "_meta": {
+      "title": "Style Selector V2",
+      "cnr_id": "demonalone-styleselector-comfyui",
+      "ver": "eac2fe5e065e16f8642afc3966623f802d1f8d87"
+    }
+  },
+  "1171": {
+    "inputs": {
+      "image": "{{risu_image}}"
+    },
+    "class_type": "LoadImageWithMetadataNode",
+    "_meta": {
+      "title": "Image 1",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "3.0.2"
+    }
+  },
+  "1172": {
+    "inputs": {
+      "source": [
+        "1171",
+        3
+      ]
+    },
+    "class_type": "PreviewAny",
+    "_meta": {
+      "title": "Metadata",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  },
+  "1473": {
+    "inputs": {
+      "volume": 0.5,
+      "play_only_when_queue_empty": true,
+      "audio_file": "default.mp3",
+      "duration": 0,
+      "any_input": [
+        "1611",
+        0
+      ]
+    },
+    "class_type": "DA_PlaySound",
+    "_meta": {
+      "title": "DA_PlaySound",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "43013dda8267d8a3eac57fa4c5e815e643dba3ac"
+    }
+  },
+  "1489": {
+    "inputs": {
+      "text": "{{risu_prompt}}",
+      "✔ Format prompt": "format",
+      "🔙 Undo last change": "undo",
+      "📥 Get Text": "get_text"
+    },
+    "class_type": "DA_PromptFormatter",
+    "_meta": {
+      "title": "📝 Prompt Formatter",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "1.5.0"
+    }
+  },
+  "1550": {
+    "inputs": {
+      "input_2": [
+        "200:1086",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "negative conditioning switch",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.7"
+    }
+  },
+  "1552": {
+    "inputs": {
+      "input_2": [
+        "200:1087",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "positive conditioning switch",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.7"
+    }
+  },
+  "1588": {
+    "inputs": {
+      "filename_prefix": "2026-12-20/%label%_14-34-11",
+      "file_format": "PNG_with_workflow",
+      "label": [
+        "1576:1620",
+        2
+      ],
+      "quality": 90,
+      "preview": true,
+      "images": [
+        "1611",
+        0
+      ],
+      "positive_text": [
+        "220:1105",
+        0
+      ]
+    },
+    "class_type": "DA_SaveImage",
+    "_meta": {
+      "title": "Save Image (Civitai Metadata)",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "3.0.0"
+    }
+  },
+  "1589": {
+    "inputs": {
+      "source": [
+        "1588",
+        0
+      ]
+    },
+    "class_type": "PreviewAny",
+    "_meta": {
+      "title": "预览任意",
+      "cnr_id": "comfy-core",
+      "ver": "0.41.0"
+    }
+  },
+  "1611": {
+    "inputs": {
+      "input_2": [
+        "1617",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "seedvr2 image bypass",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.7"
+    }
+  },
+  "1617": {
+    "inputs": {
+      "input_1": [
+        "2060:1987",
+        0
+      ],
+      "input_2": [
+        "2080:2076",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "adetailer image bypass",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.7"
+    }
+  },
+  "1624": {
+    "inputs": {
+      "info_main": "",
+      "custom_width_ctrl": "",
+      "custom_height_ctrl": "",
+      "step_size": "16",
+      "align_to_step": true,
+      "Swap Width / Height": null,
+      "resolution_preset": "Custom / None",
+      "info_mult": "",
+      "scale_mult": 1,
+      "Apply Multiplier": null,
+      "info_mp": "",
+      "scale_mp": 1,
+      "Apply Megapixels (MP)": null,
+      "Read Image Resolution": null,
+      "width": 1024,
+      "height": 1024,
+      "image": [
+        "1171",
+        0
+      ]
+    },
+    "class_type": "DA_ResolutionSelector",
+    "_meta": {
+      "title": "Resolution Selector",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.0"
+    }
+  },
+  "2093": {
+    "inputs": {
+      "switch_1": false,
+      "switch_2": false,
+      "switch_3": false,
+      "switch_4": false,
+      "switch_5": true
+    },
+    "class_type": "DA_NodeController_V2",
+    "_meta": {
+      "title": "Mode selector",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2094": {
+    "inputs": {
+      "None": null,
+      "All": null,
+      "switch_1": false,
+      "switch_2": false
+    },
+    "class_type": "DA_NodeController_V2",
+    "_meta": {
+      "title": "Detailer control",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2096": {
+    "inputs": {
+      "switch_1": false
+    },
+    "class_type": "DA_GroupController_V2",
+    "_meta": {
+      "title": "SeedVR2",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2097": {
+    "inputs": {
+      "None": null,
+      "All": null,
+      "switch_1": false,
+      "switch_2": false,
+      "switch_3": false
+    },
+    "class_type": "DA_NodeController_V2",
+    "_meta": {
+      "title": "Comparers",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2100": {
+    "inputs": {
+      "switch_1": false
+    },
+    "class_type": "DA_NodeController_V2",
+    "_meta": {
+      "title": "\"Controlnet\"",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2101": {
+    "inputs": {
+      "None": null,
+      "All": null,
+      "switch_1": false,
+      "switch_2": false,
+      "switch_3": false,
+      "switch_4": false
+    },
+    "class_type": "DA_GroupController_V2",
+    "_meta": {
+      "title": "Reference image control",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "2102": {
+    "inputs": {
+      "switch_1": false
+    },
+    "class_type": "DA_NodeController_V2",
+    "_meta": {
+      "title": "Caption",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "ea6a6b44d5ace79663449389e5a690ec7fec5853"
+    }
+  },
+  "1518:1516": {
+    "inputs": {
+      "image_interpolation": "nearest"
+    },
+    "class_type": "ResizeInterpolationControlNode",
+    "_meta": {
+      "title": "ResizeInterpolationControl",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "4.2.3"
+    }
+  },
+  "1518:1517": {
+    "inputs": {
+      "method": "fill / crop"
+    },
+    "class_type": "ResizeMethodControlNode",
+    "_meta": {
+      "title": "ResizeMethodControl",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "4.2.3"
+    }
+  },
+  "1518:1579": {
+    "inputs": {
+      "value": true
+    },
+    "class_type": "PrimitiveBoolean",
+    "_meta": {
+      "title": "布尔值",
+      "cnr_id": "comfy-core",
+      "ver": "0.39.0"
+    }
+  },
+  "1576:1534": {
+    "inputs": {
+      "attention": "comfy kitchen attention",
+      "model": [
+        "1576:1620",
+        0
+      ]
+    },
+    "class_type": "ModelAttentionBackend",
+    "_meta": {
+      "title": "模型注意力后端",
+      "cnr_id": "comfy-core",
+      "ver": "0.36.0"
+    }
+  },
+  "1576:1620": {
+    "inputs": {
+      "model_name": "Klein/flux2Klein9BINT8_9b.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "DA_LoadDiffusionModelAdvanced",
+    "_meta": {
+      "title": "DA_LoadDiffusionModelAdvanced",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "5.3.1"
+    }
+  },
+  "1407:1406": {
+    "inputs": {
+      "state": true,
+      "on_true": [
+        "1407:1405",
+        0
+      ],
+      "on_false": [
+        "1407:1575",
+        0
+      ]
+    },
+    "class_type": "BooleanSwitchNode",
+    "_meta": {
+      "title": "Boolean Switch",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "3.7.0"
+    }
+  },
+  "1407:1405": {
+    "inputs": {
+      "upscale_method": "nearest-exact",
+      "megapixels": 1,
+      "resolution_steps": 1,
+      "image": [
+        "1407:1575",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "缩放图像（像素）",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "1407:1575": {
+    "inputs": {
+      "input_2": [
+        "1171",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "edit image switch",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.7.0"
+    }
+  },
+  "1541:1540": {
+    "inputs": {
+      "width": [
+        "1624",
+        0
+      ],
+      "height": [
+        "1624",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "空Latent图像（Flux2）",
+      "cnr_id": "comfy-core",
+      "ver": "0.36.0"
+    }
+  },
+  "1541:1554": {
+    "inputs": {
+      "input_4": [
+        "1541:1540",
+        0
+      ]
+    },
+    "class_type": "DA_AnySwitch",
+    "_meta": {
+      "title": "latent switch",
+      "cnr_id": "demonalone-js_addon-comfyui",
+      "ver": "2.5.7"
+    }
+  },
+  "1541:1604": {
+    "inputs": {
+      "amount": 1,
+      "samples": [
+        "1541:1554",
+        0
+      ]
+    },
+    "class_type": "RepeatLatentBatch",
+    "_meta": {
+      "title": "复制Latent批次",
+      "cnr_id": "comfy-core",
+      "ver": "0.11.1"
+    }
+  },
+  "2080:2075": {
+    "inputs": {
+      "seed": 776,
+      "steps": 6,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1,
+      "model": [
+        "160",
+        0
+      ],
+      "positive": [
+        "1552",
+        0
+      ],
+      "negative": [
+        "1550",
+        0
+      ],
+      "latent_image": [
+        "1541:1604",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "K采样器",
+      "cnr_id": "comfy-core",
+      "ver": "0.10.0"
+    }
+  },
+  "2080:2076": {
+    "inputs": {
+      "samples": [
+        "2080:2075",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE解码",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "220:1105": {
+    "inputs": {
+      "delimiter": " ",
+      "text1": [
+        "220:1106",
+        0
+      ],
+      "text2": [
+        "160",
+        3
+      ]
+    },
+    "class_type": "AnyConcatNode",
+    "_meta": {
+      "title": "full prompt (+) (LORA)",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "2.1.0"
+    }
+  },
+  "220:1106": {
+    "inputs": {
+      "delimiter": ",  ",
+      "text1": [
+        "216",
+        0
+      ],
+      "text2": [
+        "1135",
+        0
+      ]
+    },
+    "class_type": "AnyConcatNode",
+    "_meta": {
+      "title": "prompt (+) (trigger words)",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "2.1.0"
+    }
+  },
+  "220:221": {
+    "inputs": {
+      "text": [
+        "220:1106",
+        0
+      ],
+      "clip": [
+        "125",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP文本编码",
+      "cnr_id": "comfy-core",
+      "ver": "0.12.3"
+    }
+  },
+  "220:131": {
+    "inputs": {
+      "conditioning": [
+        "220:221",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "条件零化",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "2060:1987": {
+    "inputs": {
+      "seed": 0,
+      "steps": 4,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "mask_feather": 24,
+      "preview_freq": 1,
+      "image": [
+        "2080:2076",
+        0
+      ],
+      "model": [
+        "160",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ]
+    },
+    "class_type": "DA_MasterRefiner",
+    "_meta": {
+      "title": "DA_MasterRefiner",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "5.5.2"
+    }
+  },
+  "200:198:1091": {
+    "inputs": {
+      "conditioning": [
+        "220:131",
+        0
+      ],
+      "latent": [
+        "200:198:78",
+        0
+      ]
+    },
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "参考Latent",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "200:198:77": {
+    "inputs": {
+      "conditioning": [
+        "220:221",
+        0
+      ],
+      "latent": [
+        "200:198:78",
+        0
+      ]
+    },
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "参考Latent",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "200:198:78": {
+    "inputs": {
+      "pixels": [
+        "1407:1406",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE编码",
+      "cnr_id": "comfy-core",
+      "ver": "0.8.2"
+    }
+  },
+  "200:1087": {
+    "inputs": {
+      "cond1": [
+        "200:198:80",
+        0
+      ]
+    },
+    "class_type": "OptionalCondMergeNode",
+    "_meta": {
+      "title": "positive conditioning",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "2.1.0"
+    }
+  },
+  "200:1086": {
+    "inputs": {
+      "cond1": [
+        "200:198:81",
+        0
+      ]
+    },
+    "class_type": "OptionalCondMergeNode",
+    "_meta": {
+      "title": "negative conditioning",
+      "cnr_id": "demonalone-nodes-comfyui",
+      "ver": "2.1.0"
+    }
+  },
+  "1173": {
+    "inputs": {
+      "image": "{{risu_reference}}"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "RisuAI 人物参考图",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  },
+  "1174": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": 1,
+      "resolution_steps": 1,
+      "image": [
+        "1173",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "缩放人物参考图",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  },
+  "1175": {
+    "inputs": {
+      "pixels": [
+        "1174",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "编码人物参考图",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  },
+  "200:198:80": {
+    "inputs": {
+      "conditioning": [
+        "200:198:77",
+        0
+      ],
+      "latent": [
+        "1175",
+        0
+      ]
+    },
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "人物正面参考",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  },
+  "200:198:81": {
+    "inputs": {
+      "conditioning": [
+        "200:198:1091",
+        0
+      ],
+      "latent": [
+        "1175",
+        0
+      ]
+    },
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "人物负面参考",
+      "cnr_id": "comfy-core",
+      "ver": "0.22.0"
+    }
+  }
+}

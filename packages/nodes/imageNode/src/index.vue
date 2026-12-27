@@ -32,7 +32,16 @@
     <template #topRightActions>
       <el-button :icon="IconPencil" :disabled="toolDialog?.busy || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="标记" aria-label="标记" @click.stop="startEditor('mark')" />
     </template>
-    <mediaNodePreview v-model:resolution="resolution" :src="previewUrl" class="imageContent nopan" :class="{ empty: !previewFile }" :inert="!!task">
+    <mediaNodePreview
+      v-model:resolution="resolution"
+      :src="previewUrl"
+      class="imageContent nopan"
+      :class="{ empty: !previewFile, dropActive: draggingImage && !toolsDisabled && !task }"
+      :inert="!!task"
+      @dragover="onImageDragOver"
+      @dragleave="onImageDragLeave"
+      @drop="onImageDrop"
+    >
       <imageEditor
         v-if="previewUrl"
         ref="editor"
@@ -136,6 +145,7 @@ const multiAngleTarget = ref<HTMLElement>();
 const multiAngleVisible = ref(false);
 const panorama = ref<InstanceType<typeof imagePanorama>>();
 const uploading = ref(false);
+const draggingImage = ref(false);
 const previewVisible = ref(false);
 const imageAspect = ref(0);
 const resolution = ref("");
@@ -247,6 +257,34 @@ function uploadImage(event: Event) {
   if (file) void setImageFile(file);
 }
 
+function isExternalFileDrag(event: DragEvent) {
+  const types = event.dataTransfer?.types;
+  return Boolean(types?.includes("Files") && !types.includes("application/toonflow-asset"));
+}
+
+function onImageDragOver(event: DragEvent) {
+  if (task.value || toolsDisabled.value || editor.value?.mode || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  draggingImage.value = true;
+}
+
+function onImageDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  draggingImage.value = false;
+}
+
+function onImageDrop(event: DragEvent) {
+  draggingImage.value = false;
+  if (task.value || toolsDisabled.value || editor.value?.mode || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const file = event.dataTransfer?.files?.[0];
+  if (file) void setImageFile(file);
+}
+
 async function selectAsset() {
   const file = await files.pickAsset?.("image");
   if (file) await setImageFile(file);
@@ -285,6 +323,12 @@ function showError(error: unknown, fallback: string) {
 
 .imageContent {
   min-height: 144px;
+
+  &.dropActive {
+    outline: 2px dashed var(--el-color-primary);
+    outline-offset: -4px;
+    background: var(--el-color-primary-light-9);
+  }
 
   .nodeSkeleton.resized & {
     height: 100%;

@@ -15,9 +15,15 @@
 
       <div class="testOptionsRow">
         <el-input v-model="overrideBaseUrl" placeholder="留空默认使用工作流配置的 ComfyUI 地址" style="max-width: 320px" />
-        <div class="refImageControl">
+        <div
+          class="refImageControl"
+          :class="{ dropActive: refDragOver }"
+          @dragover="onRefDragOver"
+          @dragleave="onRefDragLeave"
+          @drop="onRefDrop"
+        >
           <el-button size="small" @click="refInputRef?.click()">
-            {{ refImageName ? `已选参考图：${refImageName}` : "上传参考图（可选）" }}
+            {{ refDragOver ? "松开上传参考图" : refImageName ? `已选参考图：${refImageName}` : "上传或拖拽参考图（可选）" }}
           </el-button>
           <el-button v-if="refImageName" size="small" text @click="clearRefImage">清除</el-button>
           <input ref="refInputRef" type="file" accept="image/*" style="display: none" @change="handleRefImageSelect" />
@@ -150,6 +156,7 @@ const overrideBaseUrl = ref("");
 const refInputRef = ref<HTMLInputElement>();
 const refImageName = ref("");
 const refImageBase64 = ref("");
+const refDragOver = ref(false);
 const submitting = ref(false);
 
 const runTypeFilter = ref<"all" | "test" | "campaign" | "tool">("all");
@@ -208,18 +215,45 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-async function handleRefImageSelect(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
+async function loadRefImageFile(file: File) {
+  if (file.type && !file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
+    ElMessage.warning("请拖入图片文件作为参考图");
+    return;
+  }
   try {
     refImageBase64.value = await readFileAsBase64(file);
     refImageName.value = file.name;
   } catch {
     ElMessage.error("读取参考图失败");
-  } finally {
-    input.value = "";
   }
+}
+
+async function handleRefImageSelect(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) await loadRefImageFile(file);
+}
+
+function onRefDragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  refDragOver.value = true;
+}
+
+function onRefDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  refDragOver.value = false;
+}
+
+async function onRefDrop(event: DragEvent) {
+  refDragOver.value = false;
+  if (!event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  const file = event.dataTransfer.files[0];
+  if (file) await loadRefImageFile(file);
 }
 
 function clearRefImage() {
@@ -348,6 +382,15 @@ async function confirmRetry() {
         display: flex;
         align-items: center;
         gap: 6px;
+        padding: 3px 6px;
+        border: 1.5px dashed transparent;
+        border-radius: var(--ui-radius);
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+
+        &.dropActive {
+          border-color: var(--el-color-primary);
+          background: var(--el-color-primary-light-9);
+        }
       }
     }
   }

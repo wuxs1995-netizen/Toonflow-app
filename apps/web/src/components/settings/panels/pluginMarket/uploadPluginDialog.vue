@@ -32,11 +32,17 @@
         </div>
       </el-form-item>
       <el-form-item v-if="mediaKind" :label="mediaLabel" required>
-        <div class="mediaField">
+        <div
+          class="mediaField"
+          :class="{ dropActive: mediaDragOver && !uploading }"
+          @dragover="onMediaDragOver"
+          @dragleave="onMediaDragLeave"
+          @drop="onMediaDrop"
+        >
           <videoPlayer v-if="mediaPreview && mediaKind === 'video'" class="mediaPreview" :src="mediaPreview" :label="mediaLabel" :active="visible" />
           <img v-else-if="mediaPreview" class="mediaPreview" :src="mediaPreview" alt="节点截图封面预览" />
           <div class="fileDetails">
-            <el-button :disabled="uploading" @click="mediaInput?.click()">{{ mediaPreview ? '更换素材' : `选择${mediaLabel}` }}</el-button>
+            <el-button :disabled="uploading" @click="mediaInput?.click()">{{ mediaDragOver ? '松开上传素材' : mediaPreview ? '更换素材' : `选择或拖拽${mediaLabel}` }}</el-button>
             <el-button v-if="mediaFile && existingMediaUrl" text :disabled="uploading" @click="clearMedia">取消替换</el-button>
             <input ref="mediaInput" type="file" :accept="mediaKind === 'video' ? '.mp4,.webm' : '.jpg,.jpeg,.png,.webp'" :disabled="uploading" hidden @change="selectMedia" />
             <span v-if="mediaFile">{{ mediaFile.name }}</span>
@@ -88,6 +94,7 @@ const fileName = ref("");
 const fileInput = ref<HTMLInputElement>();
 const file = shallowRef<Blob>();
 const mediaInput = ref<HTMLInputElement>();
+const mediaDragOver = ref(false);
 const mediaFile = shallowRef<File>();
 const mediaObjectUrl = ref("");
 const mediaProgress = ref(-1);
@@ -249,10 +256,7 @@ function clearMedia() {
   mediaFile.value = undefined;
 }
 
-function selectMedia(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const selected = input.files?.[0];
-  input.value = "";
+function applyMediaFile(selected: File | undefined) {
   if (!selected || uploading.value || !visible.value || !mediaKind.value) return;
   const video = mediaKind.value === "video";
   const extension = video ? /\.(mp4|webm)$/i : /\.(jpe?g|png|webp)$/i;
@@ -270,6 +274,33 @@ function selectMedia(event: Event) {
   mediaFile.value = selected;
   mediaObjectUrl.value = URL.createObjectURL(selected);
   uploadError.value = "";
+}
+
+function selectMedia(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const selected = input.files?.[0];
+  input.value = "";
+  applyMediaFile(selected);
+}
+
+function onMediaDragOver(event: DragEvent) {
+  if (uploading.value || !visible.value || !mediaKind.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  mediaDragOver.value = true;
+}
+
+function onMediaDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  mediaDragOver.value = false;
+}
+
+function onMediaDrop(event: DragEvent) {
+  mediaDragOver.value = false;
+  if (uploading.value || !visible.value || !mediaKind.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  applyMediaFile(event.dataTransfer.files[0]);
 }
 
 watch(visible, value => { if (!value) cancelRequests(); }, { flush: "sync" });
@@ -295,6 +326,16 @@ onBeforeUnmount(cancelRequests);
 
   .mediaField {
     width: 100%;
+    padding: 8px;
+    margin: -8px;
+    border: 1.5px dashed transparent;
+    border-radius: var(--el-border-radius-base);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+
+    &.dropActive {
+      border-color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+    }
 
     .mediaPreview {
       display: block;

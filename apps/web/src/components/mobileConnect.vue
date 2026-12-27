@@ -57,7 +57,15 @@
           </div>
         </el-form>
       </section>
-      <section v-else class="scanPanel" aria-label="扫描二维码">
+      <section
+        v-else
+        class="scanPanel"
+        :class="{ dropActive: imageDragOver && !loading && !submitting }"
+        aria-label="扫描二维码"
+        @dragover="onImageDragOver"
+        @dragleave="onImageDragLeave"
+        @drop="onImageDrop"
+      >
         <div class="scanInfo">
           <h3>扫描另一台设备上的二维码</h3>
           <p class="description">在对方“设置 → 设备互联”中开启共享。<br />局域网连接时，请使用同一 Wi-Fi。</p>
@@ -67,12 +75,12 @@
           <svg class="scannerFrame" viewBox="0 0 200 200" fill="none" aria-hidden="true"><path d="M1 25V1H25M175 1H199V25M199 175V199H175M25 199H1V175" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
           <div v-if="!scanning" class="scannerHint">
             <icon-qrcode :size="40" aria-hidden="true" />
-            <span role="status">{{ starting ? '正在开启摄像头…' : cameraError || '将二维码放入框内' }}</span>
+            <span role="status">{{ imageDragOver ? '松开鼠标识别二维码图片' : starting ? '正在开启摄像头…' : cameraError || '将二维码放入框内，或拖入二维码图片' }}</span>
             <el-button type="primary" :icon="IconCamera" :loading="starting" :disabled="loading || submitting" @click="startCamera">开启摄像头</el-button>
           </div>
         </div>
         <div class="scanActions">
-          <el-button :icon="IconPhoto" :loading="readingImage" :disabled="loading || submitting" @click="imageInput?.click()">{{ isDesktop ? '选择二维码图片' : '从相册选择' }}</el-button>
+          <el-button :icon="IconPhoto" :loading="readingImage" :disabled="loading || submitting" @click="imageInput?.click()">{{ isDesktop ? '选择或拖拽二维码图片' : '从相册选择' }}</el-button>
           <input ref="imageInput" class="imageInput" type="file" accept="image/*" @change="readImage" />
           <el-button v-if="mobileConnection.mode === 'remote'" link :disabled="submitting" @click="showCurrent">返回当前连接</el-button>
         </div>
@@ -109,6 +117,7 @@ const candidate = ref<Candidate>();
 const candidateVersionWarning = computed(() => candidate.value ? getDeviceVersionWarning(mobileConnection.value.appVersion, candidate.value.appVersion) : "");
 const video = ref<HTMLVideoElement>();
 const imageInput = ref<HTMLInputElement>();
+const imageDragOver = ref(false);
 const loading = ref(false);
 const starting = ref(false);
 const scanning = ref(false);
@@ -255,11 +264,8 @@ function showCurrent() {
   error.value = "";
 }
 
-async function readImage(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file || submitting.value) return;
+async function decodeImageFile(file: File | undefined) {
+  if (!file || submitting.value || loading.value) return;
   stopCamera();
   const run = cameraRun;
   readingImage.value = true;
@@ -282,6 +288,33 @@ async function readImage(event: Event) {
     URL.revokeObjectURL(url);
     readingImage.value = false;
   }
+}
+
+async function readImage(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  await decodeImageFile(file);
+}
+
+function onImageDragOver(event: DragEvent) {
+  if (loading.value || submitting.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  imageDragOver.value = true;
+}
+
+function onImageDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  imageDragOver.value = false;
+}
+
+async function onImageDrop(event: DragEvent) {
+  imageDragOver.value = false;
+  if (loading.value || submitting.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  await decodeImageFile(event.dataTransfer.files[0]);
 }
 
 async function connect() {
@@ -453,6 +486,15 @@ onBeforeUnmount(() => {
       grid-template-areas: "info" "scanner" "actions";
       justify-items: center;
       gap: 16px;
+      padding: 8px;
+      border: 1.5px dashed transparent;
+      border-radius: var(--ui-radius-large);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+
+      &.dropActive {
+        border-color: var(--el-color-primary);
+        background: var(--el-color-primary-light-9);
+      }
 
       .scanInfo {
         grid-area: info;

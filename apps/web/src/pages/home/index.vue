@@ -25,6 +25,14 @@
           <icon-git-branch :size="18" aria-hidden="true" />
           <span class="sidebarText">工作流管理</span>
         </button>
+        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'avatarStudio' }" type="button" :aria-current="activeSection === 'avatarStudio' ? 'page' : undefined" aria-label="人物工作台" title="人物工作台" @click="showSection('avatarStudio')">
+          <icon-users :size="18" aria-hidden="true" />
+          <span class="sidebarText">人物工作台</span>
+        </button>
+        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'promptGenerator' }" type="button" :aria-current="activeSection === 'promptGenerator' ? 'page' : undefined" aria-label="提示词生成器" title="提示词生成器" @click="showSection('promptGenerator')">
+          <icon-wand :size="18" aria-hidden="true" />
+          <span class="sidebarText">提示词生成器</span>
+        </button>
         <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'pluginMarket' }" type="button" :aria-current="activeSection === 'pluginMarket' ? 'page' : undefined" aria-label="插件市场" title="插件市场" @click="showSection('pluginMarket')">
           <icon-building-store :size="18" aria-hidden="true" />
           <span class="sidebarText">插件市场</span>
@@ -39,7 +47,7 @@
         <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openAccount="settingsDialog?.openPanel('account')" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
       </div>
     </aside>
-    <el-scrollbar v-show="activeSection !== 'assets' && activeSection !== 'workflows'" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
+    <el-scrollbar v-show="!['assets', 'workflows', 'avatarStudio', 'promptGenerator'].includes(activeSection)" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
       <div class="pageBody">
         <el-main class="pageContent">
           <homePage v-show="activeSection === 'home'" :disabled="creating || opening" :loading="creating" @create="createProject" @open="openProject" @showSection="showSection" />
@@ -56,6 +64,8 @@
     <!-- 素材库自带内部滚动，需要确定高度，所以与滚动区占同一格，而不放进滚动区。 -->
     <assetsPage v-if="currentUser?.role !== 'user'" v-show="activeSection === 'assets'" :active="activeSection === 'assets'" />
     <workflowsPage v-if="!publicWeb" v-show="activeSection === 'workflows'" :active="activeSection === 'workflows'" />
+    <avatarStudioPage v-if="!publicWeb && avatarStudioVisited" v-show="activeSection === 'avatarStudio'" :active="activeSection === 'avatarStudio' || !!promptTarget" />
+    <promptGeneratorPage v-if="!publicWeb" v-show="activeSection === 'promptGenerator'" :active="activeSection === 'promptGenerator'" :target="promptTarget" @back="showSection('avatarStudio')" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <mobileConnect v-if="!publicWeb" v-model="mobileConnectVisible" />
     <workspacePicker ref="relocationPicker" hideTrigger />
@@ -65,10 +75,10 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
-import { defineAsyncComponent, onUnmounted, provide, ref, watch } from "vue";
+import { defineAsyncComponent, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
-import { IconHome, IconCompass, IconFolder } from "@tabler/icons-vue";
+import { IconHome, IconCompass, IconFolder, IconUsers } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
@@ -82,6 +92,8 @@ import homePage from "./pages/home/index.vue";
 import projectsPage from "./pages/projects/index.vue";
 import explorePage from "./pages/explore/index.vue";
 import assetsPage from "./pages/assets/index.vue";
+import promptGeneratorPage from "./pages/promptGenerator/index.vue";
+import { openPromptGeneratorKey, type PromptTarget } from "./pages/promptGenerator/context";
 import workflowsPage from "./pages/workflows/index.vue";
 import trumanMapPage from "./pages/trumanMap/index.vue";
 
@@ -100,6 +112,13 @@ const homeSections = [
 ];
 const mobileConnect = defineAsyncComponent(() => import("@/components/mobileConnect.vue"));
 const pluginMarket = defineAsyncComponent(() => import("@/components/settings/panels/pluginMarket/index.vue"));
+const avatarStudioPage = defineAsyncComponent(() => import("./pages/avatarStudio/index.vue"));
+const avatarStudioVisited = ref(false);
+const promptTarget = shallowRef<PromptTarget>();
+provide(openPromptGeneratorKey, target => {
+  promptTarget.value = target;
+  showSection("promptGenerator");
+});
 const router = useRouter();
 const pageLifetime = new AbortController();
 const creating = ref(false);
@@ -125,6 +144,8 @@ watch(() => currentUser.value?.role, role => {
 });
 
 function showSection(section: string) {
+  if (section === "avatarStudio") avatarStudioVisited.value = true;
+  if (section !== "promptGenerator") promptTarget.value = undefined;
   activeSection.value = section;
   pageScroll.value?.setScrollTop(0);
 }

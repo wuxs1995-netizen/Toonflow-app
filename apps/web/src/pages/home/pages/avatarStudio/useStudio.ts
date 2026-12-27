@@ -1,0 +1,484 @@
+import { computed, inject, provide, ref, shallowRef, type InjectionKey } from "vue";
+import { studioApi } from "./api";
+import type {
+  AiProfile,
+  BatchRecord,
+  BootstrapData,
+  ComfyStatus,
+  DraftStreamState,
+  InboxData,
+  LightboxItem,
+  LiveProgress,
+  NavTab,
+  Recipe,
+  RegenerateImageTarget,
+  ResourceScan,
+  ReuseDraftPayload,
+  ToastMessage,
+  WorkspaceEntry,
+} from "./types";
+
+export interface LightboxState {
+  items: LightboxItem[];
+  index: number;
+  onToggleSelect?: (item: LightboxItem) => void;
+  isSelected?: (item: LightboxItem) => boolean;
+}
+
+export function createStudioContext() {
+  const loading = ref(true);
+  const bootError = ref<string | null>(null);
+  const initialized = ref(false);
+  const bootstrap = shallowRef<BootstrapData | null>(null);
+  const tab = ref<NavTab>("library");
+
+  const scan = shallowRef<ResourceScan | null>(null);
+  const scanning = ref(false);
+  const scanError = ref<string | null>(null);
+  const workspaces = ref<WorkspaceEntry[]>([]);
+
+  const inbox = shallowRef<InboxData | null>(null);
+  const loadingInbox = ref(false);
+
+  const recipes = ref<Recipe[]>([]);
+  const batches = ref<BatchRecord[]>([]);
+  const comfyStatus = ref<ComfyStatus | null>(null);
+  const liveProgress = ref<LiveProgress>({
+    promptId: null,
+    node: null,
+    step: 0,
+    maxSteps: 0,
+    previewDataUrl: null,
+  });
+
+  const draftStream = ref<DraftStreamState>({
+    draftId: null,
+    running: false,
+    completed: 0,
+    total: 0,
+    prompts: [],
+    error: null,
+  });
+
+  const lightbox = shallowRef<LightboxState | null>(null);
+  const reviewBatchId = ref<string | null>(null);
+  const characterFolder = ref<string | null>(null);
+  const regenerateTarget = shallowRef<RegenerateImageTarget | null>(null);
+  const reuseDraft = shallowRef<ReuseDraftPayload | null>(null);
+  const pendingSelectFolder = ref<string | null>(null);
+  const toasts = ref<ToastMessage[]>([]);
+
+  const currentRoot = computed(() => scan.value?.root || bootstrap.value?.dataDir || "");
+
+  let refreshTimer: number | null = null;
+  let queueEventVersion = 0;
+  let eventSource: EventSource | null = null;
+  let disposed = false;
+
+  function dismissToast(id: string) {
+    toasts.value = toasts.value.filter(t => t.id !== id);
+  }
+
+  function pushToast(toast: Omit<ToastMessage, "id">) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    toasts.value = [...toasts.value.slice(-4), { ...toast, id }];
+    const ttl = toast.undo ? 8000 : 4000;
+    window.setTimeout(() => {
+      dismissToast(id);
+    }, ttl);
+  }
+
+  function applyBootstrap(data: BootstrapData) {
+    bootstrap.value = data;
+    workspaces.value = data.workspaces;
+    recipes.value = data.recipes;
+    batches.value = data.batches;
+    comfyStatus.value = data.comfyStatus;
+  }
+
+  function applyAiProfile(profile: AiProfile) {
+    if (!bootstrap.value) return;
+    bootstrap.value = {
+      ...bootstrap.value,
+      aiConfig: profile.aiConfig,
+      aiKeyConfigured: profile.aiKeyConfigured,
+    };
+  }
+
+  async function loadWorkspace(directory?: string, browse = false) {
+    scanning.value = true;
+    scanError.value = null;
+    try {
+      const result = await studioApi.scanResources(directory, browse);
+      if (result) {
+        scan.value = result;
+        if (result.workspaces) workspaces.value = result.workspaces;
+        localStorage.setItem("avatarStudio.lastRoot", result.root);
+        studioApi.getInbox(result.root).then(d => { inbox.value = d; }).catch(() => {});
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      scanError.value = msg;
+      pushToast({ kind: "error", text: msg });
+    } finally {
+      scanning.value = false;
+    }
+  }
+
+  async function refreshWorkspace() {
+    if (!currentRoot.value) return;
+    await loadWorkspace(currentRoot.value, false);
+  }
+
+  async function refreshInbox() {
+    const root = currentRoot.value;
+    if (!root) return;
+    loadingInbox.value = true;
+    try {
+      inbox.value = await studioApi.getInbox(root);
+    } catch {
+      // 忽略静默刷新失败
+    } finally {
+      loadingInbox.value = false;
+    }
+  }
+
+  async function refreshRecipes() {
+    recipes.value = await studioApi.listRecipes();
+  }
+
+  function setRecipes(list: Recipe[]) {
+    recipes.value = list;
+  }
+
+  async function refreshBatches() {
+    const version = queueEventVersion;
+    const list = await studioApi.listBatches();
+    if (version === queueEventVersion) batches.value = list;
+  }
+
+  async function controlBatch(batchId: string, action: string, extra?: Record<string, unknown>) {
+    const version = queueEventVersion;
+    const res = await studioApi.controlBatch(batchId, action, extra);
+    if (version === queueEventVersion) batches.value = res.batches;
+    return res.batch;
+  }
+
+  async function enqueueBatch(payload: Record<string, unknown>, extraReferences?: File[]) {
+    const batch = await studioApi.enqueueBatch(payload, extraReferences);
+    await refreshBatches();
+    return batch;
+  }
+
+  async function startAiDraft(requirement: string, count: number, systemPrompt?: string) {
+    draftStream.value = { draftId: null, running: true, completed: 0, total: count, prompts: [], error: null };
+    try {
+      const { draftId } = await studioApi.startDraftStream(requirement, count, systemPrompt);
+      draftStream.value = { ...draftStream.value, draftId };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      draftStream.value = { ...draftStream.value, running: false, error: msg };
+      throw error;
+    }
+  }
+
+  async function cancelAiDraft() {
+    const id = draftStream.value.draftId;
+    if (id) {
+      await studioApi.cancelDraft(id).catch(() => {});
+    }
+  }
+
+  function clearDraftStream() {
+    draftStream.value = { draftId: null, running: false, completed: 0, total: 0, prompts: [], error: null };
+  }
+
+  function connectEvents() {
+    if (eventSource || disposed) return;
+    const es = new EventSource("/api/avatarStudio/events");
+    eventSource = es;
+
+    es.addEventListener("comfy:status", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as ComfyStatus;
+        comfyStatus.value = data;
+        if (!data.currentPromptId) {
+          liveProgress.value = { promptId: null, node: null, step: 0, maxSteps: 0, previewDataUrl: null };
+        }
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("comfy:progress", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        liveProgress.value = {
+          ...liveProgress.value,
+          promptId: data.promptId,
+          node: data.node,
+          step: data.step,
+          maxSteps: data.maxSteps,
+        };
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("comfy:preview", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        liveProgress.value = { ...liveProgress.value, previewDataUrl: data.dataUrl };
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("queue:updated", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        if (Array.isArray(data.batches)) {
+          queueEventVersion++;
+          batches.value = data.batches;
+        }
+        if (data.reviewBatchId) {
+          reviewBatchId.value = data.reviewBatchId;
+          pushToast({ kind: "warn", text: "结果已生成，请审核确认后继续剩余任务" });
+        }
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("resources:changed", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        if (data.root && data.root === currentRoot.value) {
+          if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+          refreshTimer = window.setTimeout(() => {
+            const root = currentRoot.value;
+            if (!root) return;
+            studioApi.scanResources(root, false).then(res => {
+              if (res) scan.value = res;
+            }).catch(() => {});
+            studioApi.getInbox(root).then(d => { inbox.value = d; }).catch(() => {});
+          }, 350);
+        }
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("ai:configChanged", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as AiProfile;
+        if (data?.aiConfig) applyAiProfile(data);
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("draft:progress", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        draftStream.value = {
+          draftId: data.draftId,
+          running: true,
+          completed: data.completed,
+          total: data.total,
+          prompts: data.prompts,
+          error: null,
+        };
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("draft:done", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        draftStream.value = {
+          ...draftStream.value,
+          running: false,
+          completed: data.prompts.length,
+          prompts: data.prompts,
+          error: null,
+        };
+        pushToast({ kind: "success", text: `AI 起草完成，共 ${data.prompts.length} 条提示词` });
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("draft:error", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        const partial = Array.isArray(data.partialPrompts) && data.partialPrompts.length
+          ? data.partialPrompts
+          : draftStream.value.prompts;
+        draftStream.value = {
+          ...draftStream.value,
+          running: false,
+          prompts: partial,
+          completed: partial.length,
+          error: data.cancelled ? "已取消起草（已保留先前完成的提示词）" : data.error,
+        };
+        pushToast({
+          kind: data.cancelled ? "info" : "error",
+          text: data.cancelled ? "已取消 AI 起草" : `AI 起草失败：${data.error}`,
+        });
+      } catch {
+        // 忽略非法事件
+      }
+    });
+  }
+
+  function disconnectEvents() {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    if (refreshTimer !== null) {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+  }
+
+  async function init() {
+    if (initialized.value) return;
+    initialized.value = true;
+    loading.value = true;
+    bootError.value = null;
+    try {
+      const data = await studioApi.bootstrap();
+      if (disposed) return;
+      applyBootstrap(data);
+      connectEvents();
+      const preferred = localStorage.getItem("avatarStudio.lastRoot") || data.workspaces[0]?.rootPath || data.dataDir;
+      try {
+        const initialScan = await studioApi.scanResources(preferred, false);
+        if (!disposed && initialScan) {
+          scan.value = initialScan;
+          if (initialScan.workspaces) workspaces.value = initialScan.workspaces;
+          studioApi.getInbox(initialScan.root).then(d => { if (!disposed) inbox.value = d; }).catch(() => {});
+        }
+      } catch {
+        if (!disposed) {
+          const fallbackScan = await studioApi.scanResources(data.dataDir, false);
+          if (!disposed && fallbackScan) {
+            scan.value = fallbackScan;
+            if (fallbackScan.workspaces) workspaces.value = fallbackScan.workspaces;
+            studioApi.getInbox(fallbackScan.root).then(d => { if (!disposed) inbox.value = d; }).catch(() => {});
+          }
+        }
+      }
+    } catch (error) {
+      if (!disposed) {
+        initialized.value = false;
+        bootError.value = error instanceof Error ? error.message : String(error);
+      }
+    } finally {
+      if (!disposed) loading.value = false;
+    }
+  }
+
+  function dispose() {
+    disposed = true;
+    disconnectEvents();
+  }
+
+  return {
+    loading,
+    bootError,
+    bootstrap,
+    tab,
+    setTab: (next: NavTab) => { tab.value = next; },
+
+    scan,
+    scanning,
+    scanError,
+    currentRoot,
+    workspaces,
+    loadWorkspace,
+    refreshWorkspace,
+
+    inbox,
+    loadingInbox,
+    refreshInbox,
+
+    recipes,
+    refreshRecipes,
+    setRecipes,
+
+    batches,
+    comfyStatus,
+    liveProgress,
+    refreshBatches,
+    controlBatch,
+    enqueueBatch,
+
+    draftStream,
+    startAiDraft,
+    cancelAiDraft,
+    clearDraftStream,
+
+    lightbox,
+    openLightbox: (
+      items: LightboxItem[],
+      index: number,
+      opts?: { onToggleSelect?: (item: LightboxItem) => void; isSelected?: (item: LightboxItem) => boolean },
+    ) => { lightbox.value = { items, index, ...opts }; },
+    closeLightbox: () => { lightbox.value = null; },
+
+    reviewBatchId,
+    openReview: (id: string) => { reviewBatchId.value = id; },
+    closeReview: () => { reviewBatchId.value = null; },
+
+    characterFolder,
+    openCharacter: (folder: string) => { characterFolder.value = folder; },
+    closeCharacter: () => { characterFolder.value = null; },
+
+    regenerateTarget,
+    openRegenerateImage: (target: RegenerateImageTarget) => { regenerateTarget.value = target; },
+    closeRegenerateImage: () => { regenerateTarget.value = null; },
+
+    reuseDraft,
+    triggerReuseDraft: (payload: ReuseDraftPayload) => {
+      reuseDraft.value = payload;
+      tab.value = payload.targetTab;
+    },
+    consumeReuseDraft: () => { reuseDraft.value = null; },
+
+    pendingSelectFolder,
+    selectFolderForQwen: (folder: string) => {
+      pendingSelectFolder.value = folder;
+      tab.value = "library";
+    },
+    consumePendingSelectFolder: () => { pendingSelectFolder.value = null; },
+
+    applyBootstrap,
+    applyAiProfile,
+    toasts,
+    pushToast,
+    dismissToast,
+
+    init,
+    connectEvents,
+    disconnectEvents,
+    dispose,
+  };
+}
+
+export type StudioContext = ReturnType<typeof createStudioContext>;
+
+const studioContextKey: InjectionKey<StudioContext> = Symbol("avatarStudioContext");
+
+export function provideStudioContext(ctx: StudioContext) {
+  provide(studioContextKey, ctx);
+}
+
+export function useStudio(): StudioContext {
+  const ctx = inject(studioContextKey);
+  if (!ctx) throw new Error("useStudio 必须在 avatarStudio 容器内使用");
+  return ctx;
+}

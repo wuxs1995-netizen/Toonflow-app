@@ -14,7 +14,13 @@
             <el-input v-model="prompt" type="textarea" :rows="4" resize="vertical" aria-label="测试提示词" />
           </el-form-item>
           <el-form-item label="参考素材">
-            <div class="references">
+            <div
+              class="references"
+              :class="{ dropActive: referenceDragOver && !busy && !disabled }"
+              @dragover="onReferenceDragOver"
+              @dragleave="onReferenceDragLeave"
+              @drop="onReferenceDrop"
+            >
               <div v-for="(item, index) in references" :key="item.url" class="referenceItem">
                 <el-image v-if="item.file.type.startsWith('image/')" :src="item.url" fit="cover" :previewSrcList="[item.url]" previewTeleported />
                 <videoPlayer v-else-if="item.file.type.startsWith('video/')" class="referenceVideo" :src="item.url" :label="item.file.name" muted />
@@ -24,7 +30,7 @@
                   <el-option label="参考图" value="images" /><el-option label="首帧" value="firstFrame" /><el-option label="尾帧" value="lastFrame" />
                 </el-select>
               </div>
-              <el-button class="addReference" :icon="IconPlus" :disabled="busy || disabled" aria-label="添加参考素材" @click="referenceInput?.click()" />
+              <el-button class="addReference" :icon="IconPlus" :disabled="busy || disabled" title="点击或拖拽素材至此" aria-label="添加参考素材" @click="referenceInput?.click()" />
               <input ref="referenceInput" type="file" multiple :accept="activeModel?.type === 'image' ? 'image/*' : activeModel?.type === 'audio' ? 'audio/*' : 'image/*,video/*,audio/*'" hidden @change="addReferences" />
             </div>
           </el-form-item>
@@ -156,6 +162,7 @@ const generateAudio = ref(false);
 const voice = ref("");
 const extraParameters = ref("");
 const referenceInput = ref<HTMLInputElement>();
+const referenceDragOver = ref(false);
 const references = shallowRef<{ file: File; url: string; role: string }[]>([]);
 const assets = shallowRef<{ type: string; url: string }[]>([]);
 const imagePreviews = computed(() => assets.value.filter(item => item.type === "image").map(item => item.url));
@@ -179,15 +186,40 @@ function showError(error: unknown) {
   status.value = "失败";
 }
 
-function addReferences(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const files = [...(input.files ?? [])];
-  input.value = "";
+function appendReferences(files: File[]) {
+  if (!files.length || busy.value || props.disabled) return;
   if (files.some(file => !/^(image|video|audio)\//.test(file.type)) || [...references.value.map(item => item.file), ...files].reduce((sum, file) => sum + file.size, 0) > 32 * 1024 * 1024) {
     showError(new Error("请选择图片、视频或音频，参考素材总量不能超过 32 MB"));
     return;
   }
   references.value = [...references.value, ...files.map(file => ({ file, url: URL.createObjectURL(file), role: file.type.startsWith("image/") ? "images" : file.type.startsWith("video/") ? "videos" : "audios" }))];
+}
+
+function addReferences(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = "";
+  appendReferences(files);
+}
+
+function onReferenceDragOver(event: DragEvent) {
+  if (busy.value || props.disabled || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  referenceDragOver.value = true;
+}
+
+function onReferenceDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  referenceDragOver.value = false;
+}
+
+function onReferenceDrop(event: DragEvent) {
+  referenceDragOver.value = false;
+  if (busy.value || props.disabled || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  appendReferences(Array.from(event.dataTransfer.files ?? []));
 }
 
 function removeReference(index: number) {
@@ -458,6 +490,17 @@ defineExpose({ run, stop, reset });
         display: flex;
         flex-wrap: wrap;
         gap: 10px;
+        width: 100%;
+        padding: 6px;
+        margin: -6px;
+        border: 1.5px dashed transparent;
+        border-radius: var(--el-border-radius-base);
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+
+        &.dropActive {
+          border-color: var(--el-color-primary);
+          background: var(--el-color-primary-light-9);
+        }
         .referenceItem {
           position: relative;
           display: flex;

@@ -19,7 +19,13 @@
       </el-scrollbar>
     </aside>
 
-    <section class="browserMain">
+    <section
+      class="browserMain"
+      :class="{ dropActive: browserDragOver && !uploading }"
+      @dragover="onBrowserDragOver"
+      @dragleave="onBrowserDragLeave"
+      @drop="onBrowserDrop"
+    >
       <header class="browserHeader">
         <nav class="breadcrumb" aria-label="当前目录">
           <button type="button" :disabled="navigationLocked" @click="navigateTo('.')">素材库</button>
@@ -121,6 +127,7 @@ const searchQuery = defineModel<string>("searchQuery", { default: "" });
 const newFolderName = defineModel<string>("newFolderName", { default: "" });
 const emit = defineEmits<{
   upload: [];
+  dropFiles: [files: File[]];
   startFolder: [];
   saveFolder: [];
   cancelFolder: [];
@@ -131,6 +138,36 @@ const emit = defineEmits<{
   expandFolder: [path: string];
   collapseFolder: [path: string];
 }>();
+
+const browserDragOver = ref(false);
+
+function isExternalFileDrag(event: DragEvent) {
+  const types = event.dataTransfer?.types;
+  return Boolean(types?.includes("Files") && !types.includes("application/toonflow-asset"));
+}
+
+function onBrowserDragOver(event: DragEvent) {
+  if (props.canSelect || props.uploading || props.loading || props.newFolderParent !== undefined || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  browserDragOver.value = true;
+}
+
+function onBrowserDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null;
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  browserDragOver.value = false;
+}
+
+function onBrowserDrop(event: DragEvent) {
+  browserDragOver.value = false;
+  if (props.canSelect || props.uploading || props.loading || props.newFolderParent !== undefined || !isExternalFileDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length) emit("dropFiles", files);
+}
 
 const folderInput = ref<InputInstance>();
 const selectedKind = ref<"all" | MediaKind | "other">("all");
@@ -326,6 +363,14 @@ watch(folder, path => {
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    border: 1.5px dashed transparent;
+    border-radius: var(--el-border-radius-base);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+
+    &.dropActive {
+      border-color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+    }
 
     .browserHeader {
       padding: 0 20px;

@@ -1,7 +1,17 @@
 @echo off
 setlocal
-set "PATH=%USERPROFILE%\.bun\bin;%PATH%"
+set "bunPath=%USERPROFILE%\.bun\bin\bun.exe"
+if not exist "%bunPath%" set "bunPath=%LOCALAPPDATA%\local.toonflow.desktop\stable\app\bin\bun.exe"
+for %%I in ("%bunPath%") do set "PATH=%%~dpI;%PATH%"
 chcp 65001 >nul
+where bun >nul 2>&1
+if errorlevel 1 (
+  echo Bun is required but was not found.
+  echo Install it with: powershell -c "irm bun.sh/install.ps1 ^| iex"
+  echo Then run start.bat again.
+  pause
+  exit /b 1
+)
 pushd "%~dp0"
 if errorlevel 1 (
   echo Failed to enter project directory.

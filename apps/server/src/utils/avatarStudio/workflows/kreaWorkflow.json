@@ -1,0 +1,186 @@
+{
+  "2": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "Pornmaster_krea2_Turbo_bf16_v4.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "4": {
+    "class_type": "ComfyUI-Krea2T-Enhancer",
+    "inputs": {
+      "enabled": true,
+      "strength": 1.5,
+      "debug": false,
+      "model": [
+        "2",
+        0
+      ]
+    }
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "6": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3VL4BAbliteratedComfyui_v10.safetensors",
+      "type": "krea2",
+      "device": "default"
+    }
+  },
+  "11": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    }
+  },
+  "21": {
+    "class_type": "Power Lora Loader (rgthree)",
+    "inputs": {
+      "PowerLoraLoaderHeaderWidget": {
+        "type": "PowerLoraLoaderHeaderWidget"
+      },
+      "lora_1": {
+        "on": true,
+        "lora": "lenovo_krea2.safetensors",
+        "strength": 0.5
+      },
+      "lora_8": {
+        "on": true,
+        "lora": "krea2-mobile-snapshot-v2.safetensors",
+        "strength": 0.7
+      },
+      "➕ Add Lora": "",
+      "model": [
+        "4",
+        0
+      ],
+      "clip": [
+        "6",
+        0
+      ]
+    }
+  },
+  "56": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Krea2/batch",
+      "images": [
+        "82",
+        0
+      ]
+    }
+  },
+  "82": {
+    "class_type": "LayerFilter: AddGrain",
+    "inputs": {
+      "grain_power": 0.09,
+      "grain_scale": 1,
+      "grain_sat": 1,
+      "image": [
+        "109:99",
+        0
+      ]
+    }
+  },
+  "109:99": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "109:100",
+        1
+      ],
+      "vae": [
+        "5",
+        0
+      ]
+    }
+  },
+  "109:100": {
+    "class_type": "ClownsharKSampler_Beta",
+    "inputs": {
+      "eta": 0.9,
+      "sampler_name": "exponential/res_2s",
+      "scheduler": "bong_tangent",
+      "steps": 8,
+      "steps_to_run": 2,
+      "denoise": 0.2,
+      "cfg": 1,
+      "seed": 0,
+      "sampler_mode": "standard",
+      "bongmath": true,
+      "model": [
+        "21",
+        0
+      ],
+      "positive": [
+        "127:115",
+        0
+      ],
+      "negative": [
+        "127:114",
+        0
+      ],
+      "latent_image": [
+        "127:116",
+        0
+      ]
+    }
+  },
+  "127:114": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "127:115",
+        0
+      ]
+    }
+  },
+  "127:115": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "6",
+        0
+      ]
+    }
+  },
+  "127:116": {
+    "class_type": "ClownsharKSampler_Beta",
+    "inputs": {
+      "eta": 0,
+      "sampler_name": "linear/euler",
+      "scheduler": "simple",
+      "steps": 12,
+      "steps_to_run": -1,
+      "denoise": 1,
+      "cfg": 1,
+      "seed": 0,
+      "sampler_mode": "standard",
+      "bongmath": true,
+      "model": [
+        "21",
+        0
+      ],
+      "positive": [
+        "127:115",
+        0
+      ],
+      "negative": [
+        "127:114",
+        0
+      ],
+      "latent_image": [
+        "11",
+        0
+      ]
+    }
+  }
+}

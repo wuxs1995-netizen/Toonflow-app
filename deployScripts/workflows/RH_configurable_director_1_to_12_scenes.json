@@ -1,0 +1,1905 @@
+{
+  "id": "rh-configurable-director",
+  "revision": 0,
+  "last_node_id": 33,
+  "last_link_id": 31,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "RH_CONFIGURABLE_STORYBOARD",
+      "title": "可配置导演：数量 / 语言 / 横宽比",
+      "pos": [
+        410,
+        40
+      ],
+      "size": [
+        620,
+        850
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "ref_image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "outline_json",
+          "type": "STRING",
+          "links": [
+            2
+          ]
+        },
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "links": [
+            3,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "name": "positive_prompts",
+          "type": "STRING",
+          "links": null,
+          "shape": 6
+        },
+        {
+          "name": "negative_prompts",
+          "type": "STRING",
+          "links": null,
+          "shape": 6
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "prompt_language",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_CONFIGURABLE_STORYBOARD"
+      },
+      "widgets_values": [
+        "http://127.0.0.1:8000/v1",
+        "",
+        "gpt-5.6-luna",
+        "宋代女孩在雨夜发现一封来自未来的信。她循着信中的线索寻找寄信人，并在最后做出改变自己命运的选择。",
+        8,
+        "中文",
+        "16:9",
+        "你是一名专业影视分镜总导演。根据用户故事和可选参考人物图，创建结构严格、镜头连续的短片分镜大纲。你必须保持角色外貌、服装、身份、道具和环境状态的一致性，并且只返回合法 JSON。",
+        "You are a professional cinematic storyboard prompt writer. Turn exactly one scene into a production-ready image-generation prompt. Preserve the shared character and visual style. Return JSON only.",
+        0.35,
+        0.4,
+        4
+      ]
+    },
+    {
+      "id": 3,
+      "type": "PreviewAny",
+      "title": "导演大纲 JSON",
+      "pos": [
+        1090,
+        40
+      ],
+      "size": [
+        620,
+        400
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 4,
+      "type": "PreviewAny",
+      "title": "完整 Storyboard JSON",
+      "pos": [
+        1090,
+        480
+      ],
+      "size": [
+        620,
+        400
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 5,
+      "type": "PreviewAny",
+      "title": "输出宽度（可接 Empty Latent）",
+      "pos": [
+        40,
+        410
+      ],
+      "size": [
+        300,
+        150
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 6,
+      "type": "PreviewAny",
+      "title": "输出高度（可接 Empty Latent）",
+      "pos": [
+        40,
+        590
+      ],
+      "size": [
+        300,
+        150
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 1 提示词接口",
+      "pos": [
+        1850,
+        50
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            20
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        1
+      ]
+    },
+    {
+      "id": 22,
+      "type": "PreviewAny",
+      "title": "场景 1 提示词预览",
+      "pos": [
+        2250,
+        50
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 11,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 2 提示词接口",
+      "pos": [
+        2570,
+        50
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            21
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        2
+      ]
+    },
+    {
+      "id": 23,
+      "type": "PreviewAny",
+      "title": "场景 2 提示词预览",
+      "pos": [
+        2970,
+        50
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 12,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 3 提示词接口",
+      "pos": [
+        3290,
+        50
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            22
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        3
+      ]
+    },
+    {
+      "id": 24,
+      "type": "PreviewAny",
+      "title": "场景 3 提示词预览",
+      "pos": [
+        3690,
+        50
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 13,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 4 提示词接口",
+      "pos": [
+        4010,
+        50
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            23
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        4
+      ]
+    },
+    {
+      "id": 25,
+      "type": "PreviewAny",
+      "title": "场景 4 提示词预览",
+      "pos": [
+        4410,
+        50
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 23
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 14,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 5 提示词接口",
+      "pos": [
+        1850,
+        730
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            24
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        5
+      ]
+    },
+    {
+      "id": 26,
+      "type": "PreviewAny",
+      "title": "场景 5 提示词预览",
+      "pos": [
+        2250,
+        730
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 24
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 15,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 6 提示词接口",
+      "pos": [
+        2570,
+        730
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            25
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        6
+      ]
+    },
+    {
+      "id": 27,
+      "type": "PreviewAny",
+      "title": "场景 6 提示词预览",
+      "pos": [
+        2970,
+        730
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 25
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 16,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 7 提示词接口",
+      "pos": [
+        3290,
+        730
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            26
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        7
+      ]
+    },
+    {
+      "id": 28,
+      "type": "PreviewAny",
+      "title": "场景 7 提示词预览",
+      "pos": [
+        3690,
+        730
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 26
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 17,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 8 提示词接口",
+      "pos": [
+        4010,
+        730
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            27
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        8
+      ]
+    },
+    {
+      "id": 29,
+      "type": "PreviewAny",
+      "title": "场景 8 提示词预览",
+      "pos": [
+        4410,
+        730
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 27
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 18,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 9 提示词接口",
+      "pos": [
+        1850,
+        1410
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            28
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        9
+      ]
+    },
+    {
+      "id": 30,
+      "type": "PreviewAny",
+      "title": "场景 9 提示词预览",
+      "pos": [
+        2250,
+        1410
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 28
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 19,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 10 提示词接口",
+      "pos": [
+        2570,
+        1410
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            29
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        10
+      ]
+    },
+    {
+      "id": 31,
+      "type": "PreviewAny",
+      "title": "场景 10 提示词预览",
+      "pos": [
+        2970,
+        1410
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 29
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 20,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 11 提示词接口",
+      "pos": [
+        3290,
+        1410
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            30
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        11
+      ]
+    },
+    {
+      "id": 32,
+      "type": "PreviewAny",
+      "title": "场景 11 提示词预览",
+      "pos": [
+        3690,
+        1410
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 21,
+      "type": "RH_STORYBOARD_PROMPT_SELECTOR",
+      "title": "场景 12 提示词接口",
+      "pos": [
+        4010,
+        1410
+      ],
+      "size": [
+        370,
+        270
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "storyboard_json",
+          "type": "STRING",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive_prompt",
+          "type": "STRING",
+          "links": [
+            31
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "camera",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "continuity_note",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "shot_json",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "scene_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RH_STORYBOARD_PROMPT_SELECTOR"
+      },
+      "widgets_values": [
+        12
+      ]
+    },
+    {
+      "id": 33,
+      "type": "PreviewAny",
+      "title": "场景 12 提示词预览",
+      "pos": [
+        4410,
+        1410
+      ],
+      "size": [
+        300,
+        430
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 31
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.2",
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    }
+  ],
+  "links": [
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "STRING"
+    ],
+    [
+      3,
+      2,
+      1,
+      4,
+      0,
+      "STRING"
+    ],
+    [
+      4,
+      2,
+      7,
+      5,
+      0,
+      "INT"
+    ],
+    [
+      5,
+      2,
+      8,
+      6,
+      0,
+      "INT"
+    ],
+    [
+      8,
+      2,
+      1,
+      10,
+      0,
+      "STRING"
+    ],
+    [
+      20,
+      10,
+      0,
+      22,
+      0,
+      "STRING"
+    ],
+    [
+      9,
+      2,
+      1,
+      11,
+      0,
+      "STRING"
+    ],
+    [
+      21,
+      11,
+      0,
+      23,
+      0,
+      "STRING"
+    ],
+    [
+      10,
+      2,
+      1,
+      12,
+      0,
+      "STRING"
+    ],
+    [
+      22,
+      12,
+      0,
+      24,
+      0,
+      "STRING"
+    ],
+    [
+      11,
+      2,
+      1,
+      13,
+      0,
+      "STRING"
+    ],
+    [
+      23,
+      13,
+      0,
+      25,
+      0,
+      "STRING"
+    ],
+    [
+      12,
+      2,
+      1,
+      14,
+      0,
+      "STRING"
+    ],
+    [
+      24,
+      14,
+      0,
+      26,
+      0,
+      "STRING"
+    ],
+    [
+      13,
+      2,
+      1,
+      15,
+      0,
+      "STRING"
+    ],
+    [
+      25,
+      15,
+      0,
+      27,
+      0,
+      "STRING"
+    ],
+    [
+      14,
+      2,
+      1,
+      16,
+      0,
+      "STRING"
+    ],
+    [
+      26,
+      16,
+      0,
+      28,
+      0,
+      "STRING"
+    ],
+    [
+      15,
+      2,
+      1,
+      17,
+      0,
+      "STRING"
+    ],
+    [
+      27,
+      17,
+      0,
+      29,
+      0,
+      "STRING"
+    ],
+    [
+      16,
+      2,
+      1,
+      18,
+      0,
+      "STRING"
+    ],
+    [
+      28,
+      18,
+      0,
+      30,
+      0,
+      "STRING"
+    ],
+    [
+      17,
+      2,
+      1,
+      19,
+      0,
+      "STRING"
+    ],
+    [
+      29,
+      19,
+      0,
+      31,
+      0,
+      "STRING"
+    ],
+    [
+      18,
+      2,
+      1,
+      20,
+      0,
+      "STRING"
+    ],
+    [
+      30,
+      20,
+      0,
+      32,
+      0,
+      "STRING"
+    ],
+    [
+      19,
+      2,
+      1,
+      21,
+      0,
+      "STRING"
+    ],
+    [
+      31,
+      21,
+      0,
+      33,
+      0,
+      "STRING"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "配置区：分镜数量 1-12 / 提示词语言 / 横宽比",
+      "bounding": [
+        20,
+        -20,
+        1730,
+        940
+      ],
+      "color": "#6f46c1",
+      "flags": {}
+    },
+    {
+      "id": 11,
+      "title": "分镜 1：正负提示词可直接接生图分支",
+      "bounding": [
+        1830,
+        0,
+        740,
+        540
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 12,
+      "title": "分镜 2：正负提示词可直接接生图分支",
+      "bounding": [
+        2550,
+        0,
+        740,
+        540
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 13,
+      "title": "分镜 3：正负提示词可直接接生图分支",
+      "bounding": [
+        3270,
+        0,
+        740,
+        540
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 14,
+      "title": "分镜 4：正负提示词可直接接生图分支",
+      "bounding": [
+        3990,
+        0,
+        740,
+        540
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 15,
+      "title": "分镜 5：正负提示词可直接接生图分支",
+      "bounding": [
+        1830,
+        680,
+        740,
+        540
+      ],
+      "color": "#5b7f55",
+      "flags": {}
+    },
+    {
+      "id": 16,
+      "title": "分镜 6：正负提示词可直接接生图分支",
+      "bounding": [
+        2550,
+        680,
+        740,
+        540
+      ],
+      "color": "#5b7f55",
+      "flags": {}
+    },
+    {
+      "id": 17,
+      "title": "分镜 7：正负提示词可直接接生图分支",
+      "bounding": [
+        3270,
+        680,
+        740,
+        540
+      ],
+      "color": "#5b7f55",
+      "flags": {}
+    },
+    {
+      "id": 18,
+      "title": "分镜 8：正负提示词可直接接生图分支",
+      "bounding": [
+        3990,
+        680,
+        740,
+        540
+      ],
+      "color": "#5b7f55",
+      "flags": {}
+    },
+    {
+      "id": 19,
+      "title": "分镜 9：正负提示词可直接接生图分支",
+      "bounding": [
+        1830,
+        1360,
+        740,
+        540
+      ],
+      "color": "#8b6f47",
+      "flags": {}
+    },
+    {
+      "id": 20,
+      "title": "分镜 10：正负提示词可直接接生图分支",
+      "bounding": [
+        2550,
+        1360,
+        740,
+        540
+      ],
+      "color": "#8b6f47",
+      "flags": {}
+    },
+    {
+      "id": 21,
+      "title": "分镜 11：正负提示词可直接接生图分支",
+      "bounding": [
+        3270,
+        1360,
+        740,
+        540
+      ],
+      "color": "#8b6f47",
+      "flags": {}
+    },
+    {
+      "id": 22,
+      "title": "分镜 12：正负提示词可直接接生图分支",
+      "bounding": [
+        3990,
+        1360,
+        740,
+        540
+      ],
+      "color": "#8b6f47",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5,
+      "offset": [
+        80,
+        100
+      ]
+    }
+  },
+  "version": 0.4
+}

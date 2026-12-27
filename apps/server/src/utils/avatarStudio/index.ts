@@ -1,0 +1,789 @@
+import { randomUUID } from "node:crypto";
+import type { Request, Response } from "express";
+import { createReadStream, lstat } from "@toonflow/file";
+import { extname, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { createComfyClient, defaults, readPngMetadata, validPng, type ComfyClient } from "./comfy";
+import { comfyAddress, defaultAiConfig, getStudioDataDir, sizes } from "./config";
+import { openStudioDb, type StudioDb } from "./db";
+import { createEventHub, type EventHub } from "./events";
+import { pickFolder } from "./folderPicker";
+import { ConflictError, buildBatchJobs } from "./jobs";
+import {
+  defaultH3MultiShotSystemPrompt,
+  defaultH3SystemPrompt,
+  defaultStoryboardSystemPrompt,
+  defaultSystemPrompt,
+  draftPrompts,
+  hasLocalKey,
+  listRemoteModels,
+  normalizeAiConfig,
+  validateSystemPrompt,
+} from "./promptAi";
+import { createQueueEngine, type QueueEngine } from "./queue";
+import {
+  checkedRoot,
+  imageMime,
+  promoteInboxFiles,
+  promoteVariant,
+  renameResourceFile,
+  resourcePath,
+  restoreTrashFile,
+  scanInbox,
+  scanResources,
+  softDeleteFile,
+} from "./resources";
+import type { AiConfig, AiProfile, ApprovalPolicy, BatchAsset, BatchReference, Recipe, ScannedFolder } from "./types";
+import { workflowSchemas } from "./workflows";
+import { ensureDirectory } from "./workspace";
+
+const maxReferenceBytes = 16 * 1024 * 1024;
+
+interface ScanEntry {
+  root: string;
+  folders: ScannedFolder[];
+  skipped: number;
+}
+
+interface StudioRuntime {
+  canonicalDataRoot: string;
+  db: StudioDb;
+  events: EventHub;
+  comfy: ComfyClient;
+  queue: QueueEngine;
+  queueStarted: boolean;
+  scans: Map<string, ScanEntry>;
+  activeDrafts: Map<string, { controller: AbortController }>;
+}
+
+let runtimePromise: Promise<StudioRuntime> | null = null;
+let activeRuntime: StudioRuntime | null = null;
+
+function byteRange(header: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header);
+  if (!match || !size) return null;
+  const [, first, last] = match;
+  const start = first ? Number(first) : Math.max(0, size - Number(last));
+  const end = first && last ? Math.min(Number(last), size - 1) : size - 1;
+  return start <= end ? { start, end } : null;
+}
+
+function matchesImageFormat(bytes: Buffer, type: string | undefined): boolean {
+  if (type === "image/png") return validPng(bytes);
+  if (type === "image/jpeg") {
+    return bytes.length > 10
+      && bytes.toString("hex", 0, 3) === "ffd8ff"
+      && bytes.includes(Buffer.from([0xff, 0xd9]), 3);
+  }
+  return type === "image/webp"
+    && bytes.length >= 20
+    && bytes.toString("latin1", 0, 4) === "RIFF"
+    && bytes.readUInt32LE(4) + 8 === bytes.length
+    && bytes.toString("latin1", 8, 12) === "WEBP"
+    && ["VP8 ", "VP8L", "VP8X"].includes(bytes.toString("latin1", 12, 16));
+}
+
+function parseImagePayload(filename: unknown, contentBase64: unknown): { filename: string; bytes: Buffer } {
+  if (typeof filename !== "string" || !filename || filename.length > 255 || typeof contentBase64 !== "string" || !contentBase64) {
+    throw Object.assign(new Error("参考图文件无效"), { status: 400 });
+  }
+  const cleanBase64 = contentBase64.replace(/^data:[^;]+;base64,/i, "");
+  const bytes = Buffer.from(cleanBase64, "base64");
+  if (!bytes.length) throw Object.assign(new Error("参考图文件为空"), { status: 400 });
+  if (bytes.length > maxReferenceBytes) {
+    throw Object.assign(new Error("单张参考图不能超过 16 MB"), { status: 413 });
+  }
+  if (!matchesImageFormat(bytes, imageMime(filename))) {
+    throw Object.assign(new Error("参考图格式无效，请上传 PNG、JPEG 或 WebP 图片"), { status: 400 });
+  }
+  return { filename, bytes };
+}
+
+function parseExtraReferences(raw: unknown): BatchReference[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 2) {
+    throw Object.assign(new Error("最多可上传 2 张共用参考图"), { status: 400 });
+  }
+  const extraReferences: BatchReference[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      throw Object.assign(new Error("参考图参数无效"), { status: 400 });
+    }
+    const { filename, contentBase64 } = item as { filename?: unknown; contentBase64?: unknown };
+    extraReferences.push(parseImagePayload(filename, contentBase64));
+  }
+  return extraReferences;
+}
+
+function parseUploadedBatchAssets(raw: unknown): {
+  assets: BatchAsset[];
+  assetMap: Map<string, { id: string; filename: string }>;
+} {
+  if (raw === undefined || raw === null) return { assets: [], assetMap: new Map() };
+  if (!Array.isArray(raw) || raw.length > 30) {
+    throw Object.assign(new Error("单次分镜批次最多上传 30 张本地参考图"), { status: 400 });
+  }
+  const assets: BatchAsset[] = [];
+  const assetMap = new Map<string, { id: string; filename: string }>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      throw Object.assign(new Error("上传参考图参数无效"), { status: 400 });
+    }
+    const { key, filename, contentBase64 } = item as { key?: unknown; filename?: unknown; contentBase64?: unknown };
+    if (typeof key !== "string" || !key.trim() || key.length > 100 || assetMap.has(key)) {
+      throw Object.assign(new Error("上传参考图标识无效或重复"), { status: 400 });
+    }
+    const parsed = parseImagePayload(filename, contentBase64);
+    const id = randomUUID();
+    assets.push({ id, filename: parsed.filename, bytes: parsed.bytes });
+    assetMap.set(key, { id, filename: parsed.filename });
+  }
+  return { assets, assetMap };
+}
+
+async function createRuntime(): Promise<StudioRuntime> {
+  const root = getStudioDataDir();
+  await ensureDirectory(root);
+  const canonicalDataRoot = await checkedRoot(root);
+  const db = openStudioDb(canonicalDataRoot);
+
+  let comfyRef: ComfyClient | null = null;
+  let queueRef: QueueEngine | null = null;
+
+  const syncMonitor = (clientCount?: number) => {
+    if (!comfyRef) return;
+    const count = clientCount ?? events.clientCount();
+    if (count > 0 || queueRef?.isRunning()) comfyRef.startMonitor();
+    else comfyRef.stopMonitor();
+  };
+
+  const events = createEventHub(count => syncMonitor(count));
+
+  const savedServer = db.getMeta<string | undefined>("comfy_url");
+  const initialServer = comfyAddress(savedServer || process.env.COMFYUI_URL || "http://127.0.0.1:18190");
+
+  const comfy = createComfyClient({
+    server: initialServer,
+    onStatus: status => events.emit("comfy:status", status),
+    onProgress: progress => events.emit("comfy:progress", progress),
+    onLatentPreview: preview => events.emit("comfy:preview", preview),
+  });
+  comfyRef = comfy;
+
+  const queue = createQueueEngine({
+    db,
+    events,
+    getComfyClient: () => comfy,
+    onActivityChange: () => syncMonitor(),
+  });
+  queueRef = queue;
+
+  const runtime: StudioRuntime = {
+    canonicalDataRoot,
+    db,
+    events,
+    comfy,
+    queue,
+    queueStarted: false,
+    scans: new Map(),
+    activeDrafts: new Map(),
+  };
+  activeRuntime = runtime;
+  return runtime;
+}
+
+async function getRuntime({ startQueue = true } = {}): Promise<StudioRuntime> {
+  if (!runtimePromise) {
+    runtimePromise = createRuntime().catch(error => {
+      runtimePromise = null;
+      throw error;
+    });
+  }
+  const runtime = await runtimePromise;
+  // 首页单独生成提示词时，不恢复或执行工作台的渲染任务。
+  if (startQueue && !runtime.queueStarted) {
+    runtime.queue.start();
+    runtime.queueStarted = true;
+  }
+  return runtime;
+}
+
+function registerScan(runtime: StudioRuntime, scan: ScanEntry) {
+  const id = randomUUID();
+  runtime.scans.set(id, scan);
+  if (runtime.scans.size > 40) {
+    const oldest = runtime.scans.keys().next().value;
+    if (oldest) runtime.scans.delete(oldest);
+  }
+  return { id, ...scan };
+}
+
+function isKnownWorkspaceRoot(runtime: StudioRuntime, candidate: string): boolean {
+  if (!candidate) return false;
+  const normalized = resolve(candidate);
+  if (normalized === runtime.canonicalDataRoot) return true;
+  for (const s of runtime.scans.values()) {
+    if (resolve(s.root) === normalized) return true;
+  }
+  for (const ws of runtime.db.listWorkspaces()) {
+    if (resolve(ws.rootPath) === normalized) return true;
+  }
+  for (const b of runtime.db.listBatches(60)) {
+    if (resolve(b.workspaceRoot) === normalized) return true;
+  }
+  return false;
+}
+
+function getAiSettings(runtime: StudioRuntime): AiConfig {
+  return normalizeAiConfig(runtime.db.getMeta("ai_config", defaultAiConfig));
+}
+
+async function resolveMedia(runtime: StudioRuntime, root: string, folder: string, filename: string, includeMetadata = false) {
+  const video = extname(filename).toLowerCase() === ".mp4";
+  const record = video || includeMetadata ? runtime.db.getGeneration(root, folder, filename) : null;
+  if (video && record?.mode !== "h3") {
+    throw Object.assign(new Error("未找到已登记的 H3 视频"), { status: 404 });
+  }
+  const file = await resourcePath(root, folder, filename, { video });
+  const type = video ? "video/mp4" : (imageMime(filename) || "application/octet-stream");
+  return { file, type, record };
+}
+
+async function streamMediaFile(req: Request, res: Response, filePath: string, type: string, hasVersionQuery: boolean) {
+  const st = await lstat(filePath);
+  if (!st.isFile()) throw Object.assign(new Error("资源文件已变化"), { status: 404 });
+  const video = type === "video/mp4";
+  const etag = video ? `"${st.mtimeMs}-${st.size}-${st.ino}"` : `"${Math.trunc(st.mtimeMs)}-${st.size}"`;
+  const headers: Record<string, string | number> = {
+    ETag: etag,
+    "Cache-Control": hasVersionQuery ? "private, max-age=31536000, immutable" : "private, no-cache",
+    ...(video ? { "Accept-Ranges": "bytes" } : {}),
+  };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  const ifRange = req.headers["if-range"];
+  if (video && typeof req.headers.range === "string" && (!ifRange || ifRange === etag)) {
+    const range = byteRange(req.headers.range, st.size);
+    if (!range) {
+      res.writeHead(416, { ...headers, "Content-Range": `bytes */${st.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      ...headers,
+      "Content-Type": type,
+      "Content-Length": range.end - range.start + 1,
+      "Content-Range": `bytes ${range.start}-${range.end}/${st.size}`,
+    });
+    await pipeline(createReadStream(filePath, range), res).catch(() => {});
+    return;
+  }
+  res.writeHead(200, { ...headers, "Content-Type": type, "Content-Length": st.size });
+  await pipeline(createReadStream(filePath), res).catch(() => {});
+}
+
+export async function getBootstrap() {
+  const runtime = await getRuntime();
+  const aiConfig = getAiSettings(runtime);
+  const aiKeyConfigured = await hasLocalKey(runtime.db.getMeta<string | null>("ai_api_key"), aiConfig.endpoint);
+  return {
+    version: "2.0.0",
+    dataDir: runtime.canonicalDataRoot,
+    server: runtime.comfy.getStatus().server,
+    comfyStatus: runtime.comfy.getStatus(),
+    defaults,
+    defaultSystemPrompt,
+    defaultStoryboardSystemPrompt,
+    storyboardSystemPrompt: runtime.db.getMeta<string | null>("storyboard_system_prompt", null),
+    defaultH3SystemPrompt,
+    defaultH3MultiShotSystemPrompt,
+    sizes,
+    workflows: workflowSchemas,
+    workspaces: runtime.db.listWorkspaces(),
+    recipes: runtime.db.listRecipes(),
+    batches: runtime.queue.listBatches(),
+    aiConfig,
+    aiKeyConfigured,
+    defaultApprovalPolicy: runtime.db.getMeta<ApprovalPolicy>("default_approval_policy", "first"),
+  };
+}
+
+async function buildAiProfile(runtime: StudioRuntime): Promise<AiProfile> {
+  const aiConfig = getAiSettings(runtime);
+  const aiKeyConfigured = await hasLocalKey(runtime.db.getMeta<string | null>("ai_api_key"), aiConfig.endpoint);
+  return { aiConfig, aiKeyConfigured, defaultAiConfig };
+}
+
+export async function getAiProfile(): Promise<AiProfile> {
+  const runtime = await getRuntime({ startQueue: false });
+  return buildAiProfile(runtime);
+}
+
+export async function saveAiProfile(data: {
+  aiConfig?: Partial<AiConfig>;
+  aiApiKey?: string;
+}): Promise<AiProfile> {
+  const runtime = await getRuntime({ startQueue: false });
+  if (data.aiConfig !== undefined) {
+    const current = getAiSettings(runtime);
+    const normalized = normalizeAiConfig({ ...current, ...data.aiConfig });
+    runtime.db.setMeta("ai_config", normalized);
+  }
+  if (data.aiApiKey !== undefined) {
+    const trimmed = typeof data.aiApiKey === "string" ? data.aiApiKey.trim() : "";
+    runtime.db.setMeta("ai_api_key", trimmed || null);
+  }
+  const profile = await buildAiProfile(runtime);
+  runtime.events.emit("ai:configChanged", profile);
+  return profile;
+}
+
+export async function fetchAiModels(
+  data: { endpoint?: string; aiApiKey?: string } = {},
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const runtime = await getRuntime({ startQueue: false });
+  const current = getAiSettings(runtime);
+  const endpoint = typeof data.endpoint === "string" && data.endpoint.trim() ? data.endpoint.trim() : current.endpoint;
+  const savedKey = runtime.db.getMeta<string | null>("ai_api_key");
+  const apiKey = typeof data.aiApiKey === "string" && data.aiApiKey.trim()
+    ? data.aiApiKey.trim()
+    : endpoint === current.endpoint
+      ? savedKey
+      : null;
+  return listRemoteModels({ endpoint, apiKey, signal });
+}
+
+export async function attachEventStream(req: Request, res: Response) {
+  const runtime = await getRuntime();
+  runtime.events.attach(req, res);
+  runtime.events.emit("comfy:status", runtime.comfy.getStatus());
+}
+
+export async function scanWorkspaceResources(directory?: string, browse = false, allowLocalBrowse = false) {
+  const runtime = await getRuntime();
+  let targetDir = directory;
+  if (browse) {
+    if (!allowLocalBrowse) {
+      throw Object.assign(new Error("仅允许本机请求打开系统文件夹选择窗口"), { status: 403 });
+    }
+    const picked = await pickFolder(directory);
+    if (picked === null) return null;
+    targetDir = picked;
+  }
+  const scan = await scanResources(targetDir || runtime.canonicalDataRoot, { withStats: true });
+  const workspaces = runtime.db.touchWorkspace(scan.root);
+  return { ...registerScan(runtime, scan), workspaces };
+}
+
+export async function runFileOperation(payload: {
+  root?: string;
+  op: "delete" | "restore" | "promote-variant" | "rename";
+  folder: string;
+  filename: string;
+  newName?: string;
+  targetFilename?: string;
+  trashName?: string;
+}) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, target)) throw new ConflictError("工作目录未注册");
+  const { op, folder, filename, newName, targetFilename, trashName } = payload;
+  if (op === "delete") {
+    const result = await softDeleteFile(target, folder, filename);
+    runtime.db.deleteGeneration(target, folder, filename);
+    runtime.events.emit("resources:changed", { root: target, folder });
+    return result;
+  }
+  if (op === "restore") {
+    if (!trashName) throw Object.assign(new Error("缺少回收站文件名"), { status: 400 });
+    const result = await restoreTrashFile(target, trashName, folder, filename);
+    runtime.events.emit("resources:changed", { root: target, folder });
+    return result;
+  }
+  if (op === "promote-variant") {
+    if (!targetFilename) throw Object.assign(new Error("缺少目标文件名"), { status: 400 });
+    const result = await promoteVariant(target, folder, filename, targetFilename);
+    runtime.db.renameGeneration(target, folder, filename, targetFilename);
+    runtime.events.emit("resources:changed", { root: target, folder });
+    return result;
+  }
+  if (op === "rename") {
+    if (!newName) throw Object.assign(new Error("缺少新文件名"), { status: 400 });
+    const result = await renameResourceFile(target, folder, filename, newName);
+    runtime.db.renameGeneration(target, folder, filename, result.to);
+    runtime.events.emit("resources:changed", { root: target, folder });
+    return result;
+  }
+  throw Object.assign(new Error(`未知的文件操作: ${op}`), { status: 400 });
+}
+
+export async function getResourceMeta(reqRoot: string | undefined, folder: string, filename: string) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(reqRoot || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, target)) throw new ConflictError("工作目录未注册，请重新扫描");
+  const { file, record } = await resolveMedia(runtime, target, folder, filename, true);
+  const st = await lstat(file);
+  let pngMeta: Awaited<ReturnType<typeof readPngMetadata>> = null;
+  if (/\.png$/i.test(filename)) {
+    pngMeta = await readPngMetadata(file).catch(() => null);
+  }
+  return {
+    root: target,
+    folder,
+    filename,
+    size: Math.trunc(st.size),
+    mtimeMs: Math.trunc(st.mtimeMs),
+    width: record?.width ?? pngMeta?.width ?? null,
+    height: record?.height ?? pngMeta?.height ?? null,
+    mode: record?.mode ?? pngMeta?.mode ?? null,
+    prompt: record?.prompt ?? pngMeta?.prompt ?? null,
+    negative: record?.negative ?? pngMeta?.negative ?? null,
+    seed: record?.seed ?? pngMeta?.seed ?? null,
+    referenceFile: record?.referenceFile ?? null,
+    params: record?.params ?? null,
+    rating: record?.rating ?? 0,
+    promotedFolder: record?.promotedFolder ?? null,
+    createdAt: record?.createdAt ?? Math.trunc(st.mtimeMs),
+  };
+}
+
+export async function getInbox(reqRoot?: string) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(reqRoot || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, target)) {
+    runtime.db.touchWorkspace(target);
+  }
+  return scanInbox(target, runtime.db);
+}
+
+export async function promoteInbox(reqRoot: string | undefined, filenames: string[]) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(reqRoot || runtime.canonicalDataRoot);
+  const result = await promoteInboxFiles(target, filenames, runtime.db);
+  runtime.events.emit("resources:changed", { root: target });
+  return result;
+}
+
+export async function rateInboxImage(reqRoot: string | undefined, folder: string, filename: string, rating: number) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(reqRoot || runtime.canonicalDataRoot);
+  await resourcePath(target, folder, filename);
+  return runtime.db.setGenerationRating(target, folder, filename, rating);
+}
+
+export async function saveWorkspacePrefs(root: string, lastPreview?: string | null, lastReference?: string | null) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(root);
+  return runtime.db.touchWorkspace(target, { lastPreview, lastReference });
+}
+
+export async function removeWorkspace(root: string) {
+  const runtime = await getRuntime();
+  return runtime.db.removeWorkspace(root);
+}
+
+export async function listRecipes(scope?: string) {
+  const runtime = await getRuntime();
+  return runtime.db.listRecipes(scope);
+}
+
+export async function saveRecipe(data: Partial<Recipe>) {
+  const runtime = await getRuntime();
+  const saved = runtime.db.saveRecipe(data);
+  return { saved, recipes: runtime.db.listRecipes() };
+}
+
+export async function deleteRecipe(id: string) {
+  const runtime = await getRuntime();
+  runtime.db.deleteRecipe(id);
+  return { recipes: runtime.db.listRecipes() };
+}
+
+export async function listBatches() {
+  const runtime = await getRuntime();
+  return runtime.queue.listBatches();
+}
+
+export async function createBatch(data: Record<string, any>) {
+  const runtime = await getRuntime();
+  const extraReferences = parseExtraReferences(data.extraReferences);
+  if (extraReferences.length && data.mode !== "qwen") {
+    throw Object.assign(new Error("只有 Qwen 批量图生图支持共用参考图"), { status: 400 });
+  }
+  const { assets, assetMap } = data.mode === "storyboard"
+    ? parseUploadedBatchAssets(data.uploadedReferences)
+    : { assets: [], assetMap: new Map<string, { id: string; filename: string }>() };
+  const scan = data.resourceId ? (runtime.scans.get(String(data.resourceId)) ?? null) : null;
+  if (data.resourceId && !scan) {
+    throw new ConflictError("资源列表已过期，请刷新文件夹");
+  }
+  const targetRoot = scan
+    ? await scanResources(scan.root, { validateOnly: true })
+    : await checkedRoot(data.root || runtime.canonicalDataRoot);
+  runtime.db.touchWorkspace(targetRoot);
+  const { mode, jobs, outputFolder } = await buildBatchJobs(targetRoot, data, scan, assetMap);
+  const approvalPolicy = (data.approvalPolicy ?? runtime.db.getMeta("default_approval_policy", "first")) as ApprovalPolicy;
+  const isPerShotH3 = mode === "h3" && Array.isArray(data.shots);
+  const isMergedH3 = isPerShotH3 && Boolean(data.mergedStoryboardVideo);
+  const stylePreset = data.stylePreset && typeof data.stylePreset === "object"
+    ? {
+        id: typeof data.stylePreset.id === "string" ? data.stylePreset.id : "custom",
+        label: typeof data.stylePreset.label === "string" ? data.stylePreset.label : "",
+        prompt: typeof data.stylePreset.prompt === "string" ? data.stylePreset.prompt : "",
+      }
+    : undefined;
+  const batch = runtime.queue.enqueueBatch({
+    workspaceRoot: targetRoot,
+    mode,
+    title: typeof data.title === "string" && data.title.trim()
+      ? data.title.trim()
+      : isPerShotH3
+        ? (isMergedH3 ? `H3 多镜合集视频` : `H3 分镜视频 (${jobs.length} 条)`)
+        : undefined,
+    approvalPolicy,
+    extraReferences,
+    assets,
+    config: {
+      reference: data.reference ?? null,
+      filename: data.filename ?? null,
+      width: mode === "h3" ? jobs[0]!.width : (data.width ?? 1024),
+      height: mode === "h3" ? jobs[0]!.height : (data.height ?? 1024),
+      params: mode === "h3" ? jobs[0]!.params : (data.params ?? null),
+      ...(outputFolder ? { outputFolder } : {}),
+      ...(mode === "storyboard" ? { parentFolder: data.parentFolder ?? "." } : {}),
+      ...(data.replaceOriginal === true ? { replaceOriginal: true } : {}),
+      ...(data.replaceOriginal === true && typeof data.replaceSourceFilename === "string" && data.replaceSourceFilename.trim()
+        ? { replaceSourceFilename: data.replaceSourceFilename.trim() }
+        : {}),
+      ...(stylePreset?.prompt ? { stylePreset } : {}),
+      ...(isPerShotH3
+        ? {
+            perJobPrompts: true,
+            ...(isMergedH3 ? { mergedStoryboardVideo: true } : {}),
+            ...(typeof data.sourceBatchId === "string" && data.sourceBatchId.trim()
+              ? { sourceStoryboardBatchId: data.sourceBatchId.trim() }
+              : {}),
+          }
+        : {}),
+    },
+    jobs,
+  });
+  if (mode === "storyboard" && outputFolder) {
+    runtime.events.emit("resources:changed", { root: targetRoot, folder: outputFolder, mode });
+  }
+  return batch;
+}
+
+export async function controlBatch(batchId: string, action: string, extra: Record<string, any> = {}) {
+  const runtime = await getRuntime();
+  const batch = await runtime.queue.control(batchId, action, extra);
+  return { batch, batches: runtime.queue.listBatches() };
+}
+
+export async function reorderBatches(batchIds: string[]) {
+  const runtime = await getRuntime();
+  return runtime.queue.reorder(batchIds);
+}
+
+export async function startAiDraft(payload: {
+  requirement: string;
+  count: number;
+  systemPrompt?: string;
+  stream?: boolean;
+}, controller = new AbortController()) {
+  const runtime = await getRuntime({ startQueue: false });
+  if (runtime.activeDrafts.size >= 1) throw new ConflictError("已有提示词正在起草中");
+  const draftId = randomUUID();
+  const systemPrompt = payload.systemPrompt ?? runtime.db.listRecipes("ai_system").find(r => r.isDefault)?.prompt ?? defaultSystemPrompt;
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  runtime.activeDrafts.set(draftId, { controller });
+
+  if (payload.stream === true) {
+    void (async () => {
+      try {
+        const prompts = await draftPrompts(payload.requirement, payload.count, {
+          systemPrompt,
+          config,
+          apiKey,
+          signal: controller.signal,
+          onBatch: progress => {
+            runtime.events.emit("draft:progress", { draftId, ...progress });
+          },
+        });
+        runtime.events.emit("draft:done", { draftId, prompts });
+      } catch (error) {
+        const err = error as Error & { partialPrompts?: string[] };
+        runtime.events.emit("draft:error", {
+          draftId,
+          cancelled: err.name === "AbortError",
+          error: err.message,
+          partialPrompts: err.partialPrompts ?? [],
+        });
+      } finally {
+        runtime.activeDrafts.delete(draftId);
+      }
+    })();
+    return { draftId, async: true as const };
+  }
+
+  try {
+    const prompts = await draftPrompts(payload.requirement, payload.count, {
+      systemPrompt,
+      config,
+      apiKey,
+      signal: controller.signal,
+    });
+    return { draftId, prompts, async: false as const };
+  } finally {
+    runtime.activeDrafts.delete(draftId);
+  }
+}
+
+export async function cancelAiDraft(draftId: string) {
+  const runtime = await getRuntime({ startQueue: false });
+  const entry = runtime.activeDrafts.get(draftId);
+  if (entry) entry.controller.abort();
+  return { cancelled: Boolean(entry) };
+}
+
+export async function testComfyConnection() {
+  const runtime = await getRuntime();
+  return runtime.comfy.testConnection();
+}
+
+export async function checkH3Models() {
+  const runtime = await getRuntime();
+  const { missing } = await runtime.comfy.checkH3Models({ refresh: true });
+  return { missing };
+}
+
+export async function updateSettings(data: {
+  server?: string;
+  aiConfig?: Partial<AiConfig>;
+  aiApiKey?: string;
+  defaultApprovalPolicy?: ApprovalPolicy;
+  storyboardSystemPrompt?: string | null;
+}) {
+  const runtime = await getRuntime();
+  if (data.server !== undefined) {
+    const next = comfyAddress(data.server);
+    runtime.db.setMeta("comfy_url", next);
+    runtime.comfy.setServer(next);
+  }
+  if (data.aiConfig !== undefined) {
+    const current = getAiSettings(runtime);
+    const normalized = normalizeAiConfig({ ...current, ...data.aiConfig });
+    runtime.db.setMeta("ai_config", normalized);
+  }
+  if (data.aiApiKey !== undefined) {
+    const trimmed = typeof data.aiApiKey === "string" ? data.aiApiKey.trim() : "";
+    runtime.db.setMeta("ai_api_key", trimmed || null);
+  }
+  if (data.aiConfig !== undefined || data.aiApiKey !== undefined) {
+    runtime.events.emit("ai:configChanged", await buildAiProfile(runtime));
+  }
+  if (data.defaultApprovalPolicy !== undefined) {
+    if (!["first", "none", "every"].includes(data.defaultApprovalPolicy)) {
+      throw Object.assign(new Error("无效的默认审核策略"), { status: 400 });
+    }
+    runtime.db.setMeta("default_approval_policy", data.defaultApprovalPolicy);
+  }
+  if (data.storyboardSystemPrompt !== undefined) {
+    if (data.storyboardSystemPrompt === null || !data.storyboardSystemPrompt.trim()) {
+      runtime.db.setMeta("storyboard_system_prompt", null);
+    } else {
+      runtime.db.setMeta("storyboard_system_prompt", validateSystemPrompt(data.storyboardSystemPrompt));
+    }
+  }
+  return getBootstrap();
+}
+
+export async function streamScannedResource(
+  req: Request,
+  res: Response,
+  scanId: string,
+  folderIndex: number,
+  fileIndex: number,
+  hasVersion: boolean,
+) {
+  const runtime = await getRuntime();
+  const scan = runtime.scans.get(scanId);
+  const entry = scan?.folders[folderIndex];
+  const filename = entry?.files[fileIndex];
+  if (!scan || !entry || !filename) {
+    res.status(404).json({ code: 404, data: null, message: "图片已失效，请重新扫描" });
+    return;
+  }
+  const file = await resourcePath(scan.root, entry.folder, filename);
+  await streamMediaFile(req, res, file, imageMime(filename) || "application/octet-stream", hasVersion);
+}
+
+export async function streamWorkspaceFile(
+  req: Request,
+  res: Response,
+  reqRoot: string | undefined,
+  folder: string,
+  filename: string,
+  hasVersion: boolean,
+) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(reqRoot || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, target)) {
+    res.status(403).json({ code: 403, data: null, message: "目录未授权" });
+    return;
+  }
+  const { file, type } = await resolveMedia(runtime, target, folder, filename);
+  await streamMediaFile(req, res, file, type, hasVersion);
+}
+
+export async function streamBatchPreview(req: Request, res: Response, batchId: string) {
+  const runtime = await getRuntime();
+  const batch = runtime.queue.getBatch(batchId);
+  const preview = batch?.mode !== "h3" ? runtime.queue.getPreview(batchId) : undefined;
+  if (preview) {
+    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "Content-Length": preview.length });
+    res.end(preview);
+    return;
+  }
+  const job = batch?.items.find(item => item.id === batch.reviewJobId) ?? batch?.items[0];
+  if (batch && job?.status === "saved" && job.folder && job.outputFile) {
+    const { file, type } = await resolveMedia(runtime, batch.workspaceRoot, job.folder, job.outputFile);
+    await streamMediaFile(req, res, file, type, false);
+    return;
+  }
+  res.status(404).json({ code: 404, data: null, message: "预览不可用" });
+}
+
+export async function streamBatchAsset(_req: Request, res: Response, batchId: string, assetId: string) {
+  const runtime = await getRuntime();
+  const asset = runtime.db.getBatchAsset(batchId, assetId);
+  if (!asset) {
+    res.status(404).json({ code: 404, data: null, message: "批次参考图不存在" });
+    return;
+  }
+  const type = imageMime(asset.filename) || "application/octet-stream";
+  res.writeHead(200, {
+    "Content-Type": type,
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Length": asset.bytes.byteLength,
+  });
+  res.end(asset.bytes);
+}
+
+export async function shutdownAvatarStudio() {
+  if (!activeRuntime) return;
+  const runtime = activeRuntime;
+  activeRuntime = null;
+  runtimePromise = null;
+  for (const { controller } of runtime.activeDrafts.values()) controller.abort();
+  runtime.activeDrafts.clear();
+  runtime.comfy.close();
+  runtime.events.close();
+  if (runtime.queueStarted) await runtime.queue.shutdown();
+  runtime.db.close();
+}
