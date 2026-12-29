@@ -42,6 +42,10 @@ export default router.post(
       label: z.string().max(64),
       prompt: z.string().max(1000),
     }).optional(),
+    aiReview: z.object({
+      enabled: z.boolean(),
+      maxRetries: z.number().int().min(1).max(3).optional(),
+    }).optional(),
     sharedReferences: z.array(referenceInputSchema).max(3).optional(),
     shots: z.array(z.object({
       name: z.string().max(120).optional(),

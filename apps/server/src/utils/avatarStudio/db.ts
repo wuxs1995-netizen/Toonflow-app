@@ -14,9 +14,16 @@ import type {
   BatchReference,
   BatchState,
   GenerationRecord,
+  JobAiReviewResult,
   JobReferenceSpec,
+  PipelineAsset,
   Recipe,
   RecipeScope,
+  StoryAsset,
+  VideoPipelineData,
+  VideoPipelineRecord,
+  VideoStoryData,
+  VideoStoryRecord,
   WorkflowParams,
   WorkspaceEntry,
 } from "./types";
@@ -122,6 +129,7 @@ export function openStudioDb(root: string) {
       status TEXT NOT NULL,
       comfy_prompt_id TEXT,
       error TEXT,
+      ai_review_json TEXT,
       duration_ms INTEGER,
       created_at INTEGER NOT NULL,
       finished_at INTEGER
@@ -148,6 +156,40 @@ export function openStudioDb(root: string) {
       UNIQUE(workspace_root, folder, filename)
     );
     CREATE INDEX IF NOT EXISTS idx_generations_root_folder ON generations(workspace_root, folder, created_at DESC);
+    CREATE TABLE IF NOT EXISTS video_pipelines (
+      id TEXT PRIMARY KEY,
+      workspace_root TEXT NOT NULL,
+      title TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_video_pipelines_root ON video_pipelines(workspace_root, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS pipeline_assets (
+      id TEXT PRIMARY KEY,
+      pipeline_id TEXT NOT NULL REFERENCES video_pipelines(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pipeline_assets_pipeline ON pipeline_assets(pipeline_id);
+    CREATE TABLE IF NOT EXISTS video_stories (
+      id TEXT PRIMARY KEY,
+      workspace_root TEXT NOT NULL,
+      title TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_video_stories_root ON video_stories(workspace_root, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS story_assets (
+      id TEXT PRIMARY KEY,
+      story_id TEXT NOT NULL REFERENCES video_stories(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_story_assets_story ON story_assets(story_id);
   `);
 
   const jobColumns = new Set(
@@ -155,6 +197,9 @@ export function openStudioDb(root: string) {
   );
   if (!jobColumns.has("references_json")) {
     db.exec("ALTER TABLE batch_jobs ADD COLUMN references_json TEXT");
+  }
+  if (!jobColumns.has("ai_review_json")) {
+    db.exec("ALTER TABLE batch_jobs ADD COLUMN ai_review_json TEXT");
   }
 
   const getMetaStmt = db.prepare("SELECT value FROM meta WHERE key = ?");
@@ -241,6 +286,21 @@ export function openStudioDb(root: string) {
     }
   }
 
+  if (!getMeta("storyboard_sys_migrated")) {
+    const legacyStoryboardSys = getMeta<string | null>("storyboard_system_prompt", null);
+    if (typeof legacyStoryboardSys === "string" && legacyStoryboardSys.trim()) {
+      const existingCount = (db.prepare("SELECT COUNT(*) AS c FROM recipes WHERE scope = 'storyboard_system'").get() as { c: number }).c;
+      if (existingCount === 0) {
+        db.prepare(`
+          INSERT OR IGNORE INTO recipes
+            (id, name, scope, prompt, negative, default_filename, default_width, default_height, params_json, is_default, updated_at)
+          VALUES (?, ?, ?, ?, '', NULL, NULL, NULL, NULL, 1, ?)
+        `).run(randomUUID(), "自定义默认分镜指令", "storyboard_system", legacyStoryboardSys, Date.now());
+      }
+    }
+    setMeta("storyboard_sys_migrated", 1);
+  }
+
   function mapRecipe(row: Record<string, any> | null): Recipe | null {
     if (!row) return null;
     return {
@@ -260,6 +320,7 @@ export function openStudioDb(root: string) {
 
   function mapJob(row: Record<string, any>): BatchJob {
     const references = parseJson<JobReferenceSpec[] | undefined>(row.references_json, undefined);
+    const aiReview = parseJson<JobAiReviewResult | null>(row.ai_review_json, null);
     return {
       id: row.id,
       batchId: row.batch_id,
@@ -279,6 +340,7 @@ export function openStudioDb(root: string) {
       status: row.status,
       comfyPromptId: row.comfy_prompt_id,
       error: row.error,
+      ...(aiReview ? { aiReview } : {}),
       durationMs: row.duration_ms,
       createdAt: row.created_at,
       finishedAt: row.finished_at,
@@ -335,6 +397,34 @@ export function openStudioDb(root: string) {
     };
   }
 
+  function mapPipeline(row: Record<string, any> | null): VideoPipelineRecord | null {
+    if (!row) return null;
+    const data = parseJson<VideoPipelineData | null>(row.state_json, null);
+    if (!data) return null;
+    return {
+      id: row.id,
+      workspaceRoot: row.workspace_root,
+      title: row.title,
+      data,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function mapStory(row: Record<string, any> | null): VideoStoryRecord | null {
+    if (!row) return null;
+    const data = parseJson<VideoStoryData | null>(row.state_json, null);
+    if (!data) return null;
+    return {
+      id: row.id,
+      workspaceRoot: row.workspace_root,
+      title: row.title,
+      data,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
   return {
     getMeta,
     setMeta,
@@ -384,7 +474,8 @@ export function openStudioDb(root: string) {
     },
     saveRecipe(data: Partial<Recipe>): Recipe {
       const scope = data.scope || "qwen";
-      if (!["qwen", "krea", "h3", "ai_system"].includes(scope)) {
+      const systemRecipeScopes = new Set(["ai_system", "storyboard_system", "h3_single_system", "h3_multi_system"]);
+      if (!["qwen", "krea", "h3"].includes(scope) && !systemRecipeScopes.has(scope)) {
         throw Object.assign(new Error("无效的配方类型"), { status: 400 });
       }
       const name = typeof data.name === "string" ? data.name.trim() : "";
@@ -401,8 +492,8 @@ export function openStudioDb(root: string) {
 
       db.exec("BEGIN IMMEDIATE");
       try {
-        if (isDefault && scope === "ai_system") {
-          db.prepare("UPDATE recipes SET is_default = 0 WHERE scope = 'ai_system'").run();
+        if (isDefault && systemRecipeScopes.has(scope)) {
+          db.prepare("UPDATE recipes SET is_default = 0 WHERE scope = ?").run(scope);
         }
         const byId = data.id ? (db.prepare("SELECT id FROM recipes WHERE id = ?").get(data.id) as { id: string } | null) : null;
         const byName = db.prepare("SELECT id FROM recipes WHERE scope = ? AND name = ?").get(scope, name) as { id: string } | null;
@@ -629,6 +720,10 @@ export function openStudioDb(root: string) {
         sets.push("params_json = ?");
         vals.push(JSON.stringify(patch.params));
       }
+      if (Object.hasOwn(patch, "aiReview")) {
+        sets.push("ai_review_json = ?");
+        vals.push(patch.aiReview ? JSON.stringify(patch.aiReview) : null);
+      }
       if (!sets.length) return;
       vals.push(jobId);
       db.prepare(`UPDATE batch_jobs SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
@@ -653,13 +748,129 @@ export function openStudioDb(root: string) {
     recoverInterruptedBatches() {
       db.exec("BEGIN IMMEDIATE");
       try {
-        db.prepare("UPDATE batch_jobs SET status = 'pending', comfy_prompt_id = NULL WHERE status IN ('running', 'uploading', 'queued_comfy', 'running_comfy', 'downloading')").run();
+        db.prepare("UPDATE batch_jobs SET status = 'pending', comfy_prompt_id = NULL WHERE status IN ('running', 'uploading', 'queued_comfy', 'running_comfy', 'downloading', 'reviewing')").run();
         db.prepare("UPDATE batches SET state = 'paused' WHERE state IN ('running', 'pausing')").run();
+        const rows = db.prepare("SELECT id, state_json FROM video_pipelines").all() as { id: string; state_json: string }[];
+        const updatePipe = db.prepare("UPDATE video_pipelines SET state_json = ?, updated_at = ? WHERE id = ?");
+        const now = Date.now();
+        for (const row of rows) {
+          const data = parseJson<VideoPipelineData | null>(row.state_json, null);
+          if (data?.autoRun?.active) {
+            data.autoRun = {
+              active: false,
+              stage: "paused",
+              message: "服务重启已暂停自动续跑，可随时重新开启",
+              error: null,
+              updatedAt: now,
+            };
+            updatePipe.run(JSON.stringify(data), now, row.id);
+          }
+        }
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
+    },
+
+    listPipelines(workspaceRoot?: string, limit = 80): VideoPipelineRecord[] {
+      const rows = (workspaceRoot
+        ? db.prepare("SELECT * FROM video_pipelines WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT ?").all(workspaceRoot, limit)
+        : db.prepare("SELECT * FROM video_pipelines ORDER BY updated_at DESC LIMIT ?").all(limit)) as Record<string, any>[];
+      return rows.map(r => mapPipeline(r)).filter((item): item is VideoPipelineRecord => Boolean(item));
+    },
+    getPipeline(id: string): VideoPipelineRecord | null {
+      return mapPipeline(db.prepare("SELECT * FROM video_pipelines WHERE id = ?").get(id) as Record<string, any> | null);
+    },
+    savePipeline(entry: { id?: string; workspaceRoot: string; title: string; data: VideoPipelineData }): VideoPipelineRecord {
+      const now = Date.now();
+      const id = entry.id?.trim() || randomUUID();
+      const existing = db.prepare("SELECT created_at FROM video_pipelines WHERE id = ?").get(id) as { created_at: number } | null;
+      const createdAt = existing?.created_at ?? now;
+      const title = entry.title.trim().slice(0, 120) || "未命名视频项目";
+      db.prepare(`
+        INSERT INTO video_pipelines (id, workspace_root, title, state_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          state_json = excluded.state_json,
+          updated_at = excluded.updated_at
+      `).run(id, entry.workspaceRoot, title, JSON.stringify(entry.data), createdAt, now);
+      return this.getPipeline(id)!;
+    },
+    deletePipeline(id: string) {
+      db.prepare("DELETE FROM video_pipelines WHERE id = ?").run(id);
+    },
+    savePipelineAsset(asset: { id?: string; pipelineId: string; filename: string; bytes: Uint8Array }): { id: string; filename: string; createdAt: number } {
+      const id = asset.id || randomUUID();
+      const createdAt = Date.now();
+      db.prepare(`
+        INSERT INTO pipeline_assets (id, pipeline_id, filename, bytes, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(id, asset.pipelineId, asset.filename, asset.bytes, createdAt);
+      return { id, filename: asset.filename, createdAt };
+    },
+    getPipelineAsset(pipelineId: string, assetId: string): PipelineAsset | null {
+      const row = db.prepare("SELECT id, pipeline_id, filename, bytes, created_at FROM pipeline_assets WHERE pipeline_id = ? AND id = ?")
+        .get(pipelineId, assetId) as { id: string; pipeline_id: string; filename: string; bytes: Uint8Array; created_at: number } | null;
+      if (!row) return null;
+      return {
+        id: row.id,
+        pipelineId: row.pipeline_id,
+        filename: row.filename,
+        bytes: Buffer.from(row.bytes),
+        createdAt: row.created_at,
+      };
+    },
+
+    listStories(workspaceRoot?: string, limit = 80): VideoStoryRecord[] {
+      const rows = (workspaceRoot
+        ? db.prepare("SELECT * FROM video_stories WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT ?").all(workspaceRoot, limit)
+        : db.prepare("SELECT * FROM video_stories ORDER BY updated_at DESC LIMIT ?").all(limit)) as Record<string, any>[];
+      return rows.map(r => mapStory(r)).filter((item): item is VideoStoryRecord => Boolean(item));
+    },
+    getStory(id: string): VideoStoryRecord | null {
+      return mapStory(db.prepare("SELECT * FROM video_stories WHERE id = ?").get(id) as Record<string, any> | null);
+    },
+    saveStory(entry: { id?: string; workspaceRoot: string; title: string; data: VideoStoryData }): VideoStoryRecord {
+      const now = Date.now();
+      const id = entry.id?.trim() || randomUUID();
+      const existing = db.prepare("SELECT created_at FROM video_stories WHERE id = ?").get(id) as { created_at: number } | null;
+      const createdAt = existing?.created_at ?? now;
+      const title = entry.title.trim().slice(0, 120) || "未命名系列故事";
+      db.prepare(`
+        INSERT INTO video_stories (id, workspace_root, title, state_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          state_json = excluded.state_json,
+          updated_at = excluded.updated_at
+      `).run(id, entry.workspaceRoot, title, JSON.stringify(entry.data), createdAt, now);
+      return this.getStory(id)!;
+    },
+    deleteStory(id: string) {
+      db.prepare("DELETE FROM video_stories WHERE id = ?").run(id);
+    },
+    saveStoryAsset(asset: { id?: string; storyId: string; filename: string; bytes: Uint8Array }): { id: string; filename: string; createdAt: number } {
+      const id = asset.id || randomUUID();
+      const createdAt = Date.now();
+      db.prepare(`
+        INSERT INTO story_assets (id, story_id, filename, bytes, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(id, asset.storyId, asset.filename, asset.bytes, createdAt);
+      return { id, filename: asset.filename, createdAt };
+    },
+    getStoryAsset(storyId: string, assetId: string): StoryAsset | null {
+      const row = db.prepare("SELECT id, story_id, filename, bytes, created_at FROM story_assets WHERE story_id = ? AND id = ?")
+        .get(storyId, assetId) as { id: string; story_id: string; filename: string; bytes: Uint8Array; created_at: number } | null;
+      if (!row) return null;
+      return {
+        id: row.id,
+        storyId: row.story_id,
+        filename: row.filename,
+        bytes: Buffer.from(row.bytes),
+        createdAt: row.created_at,
+      };
     },
 
     recordGeneration(entry: {

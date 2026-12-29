@@ -1,18 +1,158 @@
 <template>
-  <div class="splitView" :class="{ drawerClosed: !drawerOpen }">
-    <div class="canvasPane">
-      <div class="toolbar storyboardTopbar">
-        <div class="topbarTitle">
-          <icon-movie :size="15" />
-          <strong>分镜创作</strong>
-          <span class="studioTag info num">{{ shots.length }} 镜</span>
+  <div class="splitView pipelineRoot" :class="{ drawerClosed: !drawerOpen || !showPipelineStage }">
+    <div class="canvasPane pipelineMainPane">
+      <div class="toolbar pipelineTopbar">
+        <div class="projectBar">
+          <div class="segmented modeSwitch" role="group" aria-label="制作模式">
+            <button
+              type="button"
+              :class="{ active: workMode === 'story' }"
+              @click="switchWorkMode('story')"
+            >
+              系列故事
+            </button>
+            <button
+              type="button"
+              :class="{ active: workMode === 'standalone' }"
+              @click="switchWorkMode('standalone')"
+            >
+              独立短片
+            </button>
+          </div>
+
+          <template v-if="workMode === 'story' && !inEpisodePipeline">
+            <select
+              v-if="workspaceStories.length > 0"
+              class="studioSelect projectSelect"
+              :value="activeStoryId"
+              aria-label="选择系列故事"
+              @change="selectStory(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="item in workspaceStories" :key="item.id" :value="item.id">
+                {{ item.title }} ({{ item.data.episodes.length }} 集)
+              </option>
+            </select>
+            <strong v-else>系列故事总览</strong>
+
+            <button
+              type="button"
+              class="studioBtn btnSm btnPrimary"
+              :disabled="!currentRoot || creatingStory"
+              @click="handleCreateStory"
+            >
+              <icon-plus :size="13" />
+              新建故事
+            </button>
+
+            <button
+              v-if="activeStory"
+              type="button"
+              class="studioBtn btnSm btnIcon btnGhost"
+              title="重命名当前故事"
+              aria-label="重命名当前故事"
+              @click="handleRenameStory"
+            >
+              <icon-edit :size="13" />
+            </button>
+
+            <button
+              v-if="activeStory"
+              type="button"
+              class="studioBtn btnSm btnIcon btnGhost"
+              title="删除故事记录（不删除已生成文件）"
+              aria-label="删除故事记录"
+              @click="handleDeleteStory"
+            >
+              <icon-trash :size="13" />
+            </button>
+
+            <span v-if="storySavingState === 'saving'" class="mutedText saveBadge">保存中…</span>
+            <span v-else-if="storySavingState === 'saved' && activeStory" class="mutedText saveBadge">已自动保存</span>
+          </template>
+
+          <template v-else-if="workMode === 'story' && inEpisodePipeline && activeStory">
+            <button
+              type="button"
+              class="studioBtn btnSm"
+              @click="returnToStoryHub"
+            >
+              <icon-arrow-left :size="13" />
+              返回故事总览
+            </button>
+
+            <span class="studioTag info storyCrumb" :title="activeStory.title">{{ activeStory.title }}</span>
+
+            <select
+              class="studioSelect projectSelect"
+              :value="activeEpisodeId"
+              aria-label="切换本故事剧集"
+              @change="handleOpenStoryEpisode(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="(ep, idx) in activeStory.data.episodes" :key="ep.id" :value="ep.id">
+                第 {{ String(idx + 1).padStart(2, "0") }} 集 · {{ ep.title }}
+              </option>
+            </select>
+
+            <span v-if="savingState === 'saving'" class="mutedText saveBadge">保存中…</span>
+            <span v-else-if="savingState === 'saved' && activePipeline" class="mutedText saveBadge">已自动保存</span>
+          </template>
+
+          <template v-else>
+            <select
+              v-if="standalonePipelines.length > 0"
+              class="studioSelect projectSelect"
+              :value="activePipelineId"
+              aria-label="选择独立短片项目"
+              @change="selectPipeline(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="item in standalonePipelines" :key="item.id" :value="item.id">
+                {{ item.title }} ({{ item.data.shots.length }} 镜)
+              </option>
+            </select>
+            <strong v-else>独立短片流水线</strong>
+
+            <button
+              type="button"
+              class="studioBtn btnSm btnPrimary"
+              :disabled="!currentRoot || creatingProject"
+              @click="handleCreateProject"
+            >
+              <icon-plus :size="13" />
+              新建短片
+            </button>
+
+            <button
+              v-if="activePipeline"
+              type="button"
+              class="studioBtn btnSm btnIcon btnGhost"
+              title="重命名当前短片"
+              aria-label="重命名当前短片"
+              @click="handleRenameProject"
+            >
+              <icon-edit :size="13" />
+            </button>
+
+            <button
+              v-if="activePipeline"
+              type="button"
+              class="studioBtn btnSm btnIcon btnGhost"
+              title="删除当前短片记录（不会删除已生成文件）"
+              aria-label="删除当前短片记录"
+              @click="handleDeleteProject"
+            >
+              <icon-trash :size="13" />
+            </button>
+
+            <span v-if="savingState === 'saving'" class="mutedText saveBadge">保存中…</span>
+            <span v-else-if="savingState === 'saved' && activePipeline" class="mutedText saveBadge">已自动保存</span>
+          </template>
         </div>
 
         <div class="topbarRight">
           <button
             type="button"
             class="studioBtn btnSm"
-            :title="bootstrap?.aiConfig.endpoint || '配置提示词生成器 API 与模型'"
+            :title="bootstrap?.aiConfig.endpoint || '配置 AI 模型 API'"
             @click="openAiConfigModal"
           >
             <span class="aiDot" :class="bootstrap?.aiKeyConfigured ? 'ready' : 'missing'" />
@@ -22,521 +162,346 @@
           </button>
 
           <button
+            v-if="showPipelineStage"
             type="button"
             class="studioBtn btnSm"
-            :title="drawerOpen ? '折叠右侧参数面板' : '展开右侧参数面板'"
+            :title="drawerOpen ? '折叠参数面板' : '展开参数面板'"
             @click="drawerOpen = !drawerOpen"
           >
             <icon-layout-sidebar-right-collapse v-if="drawerOpen" :size="14" />
             <icon-layout-sidebar-right-expand v-else :size="14" />
-            {{ drawerOpen ? "" : "生成参数" }}
+            {{ drawerOpen ? "" : "参数配置" }}
           </button>
         </div>
       </div>
 
-      <div class="storyboardScroll">
-        <section class="cardPanel storySection">
-          <div class="sectionHead">
-            <div class="sectionTitleGroup">
-              <strong>1. 输入脚本文本，生成分镜提示词</strong>
-              <span class="mutedText num">{{ scriptText.length }} / 8000</span>
-            </div>
-            <div class="sectionActions">
-              <div class="segmented" role="group" aria-label="分镜数量方式">
-                <button type="button" :class="{ active: countMode === 'auto' }" @click="countMode = 'auto'">
-                  自动拆镜
-                </button>
-                <button type="button" :class="{ active: countMode === 'fixed' }" @click="countMode = 'fixed'">
-                  指定镜数
-                </button>
-              </div>
-              <input
-                v-if="countMode === 'fixed'"
-                v-model.number="shotCount"
-                class="studioInput num countInput"
-                type="number"
-                min="1"
-                max="30"
-                @change="shotCount = Math.min(30, Math.max(1, Math.round(shotCount || 4)))"
-              />
-              <button type="button" class="studioBtn btnSm" @click="showSysPrompt = !showSysPrompt">
-                {{ showSysPrompt ? "收起系统词" : "分镜系统词" }}
-              </button>
-            </div>
-          </div>
+      <storyHubView
+        v-if="workMode === 'story' && !inEpisodePipeline && activeStory"
+        :story="activeStory"
+        :pipelines="workspacePipelines"
+        :batches="batches"
+        :expanding="expandingStory"
+        :expandElapsedMs="expandElapsedMs"
+        :expandError="expandError"
+        :rewritingEpisodeId="rewritingEpisodeId"
+        :openingEpisodeId="openingEpisodeId"
+        :uploading="uploadingAsset"
+        :concatting="storyConcatting"
+        :concatElapsedMs="storyConcatElapsedMs"
+        :expandSystemPrompt="storyExpandSystemPrompt"
+        :defaultExpandPrompt="bootstrap?.defaultStoryExpandSystemPrompt || ''"
+        @mutate="mutateStory"
+        @pickStoryCharacter="id => openPicker({ kind: 'storyCharacter', characterId: id })"
+        @uploadStoryCharacter="id => triggerUpload({ kind: 'storyCharacter', characterId: id })"
+        @dropStoryCharacterFiles="handleDropStoryCharacterFiles"
+        @runExpand="handleExpandStory"
+        @stopExpand="stopExpandStory"
+        @rewriteEpisode="handleRewriteStoryEpisode"
+        @openEpisode="handleOpenStoryEpisode"
+        @concatEpisodes="handleConcatStoryEpisodes"
+        @stopConcatEpisodes="stopConcatStoryEpisodes"
+        @update:expandSystemPrompt="storyExpandSystemPrompt = $event"
+      />
 
-          <textarea
-            v-model="scriptText"
-            class="studioTextarea scriptTextarea"
-            maxlength="8000"
-            :readonly="generatingPrompts"
-            placeholder="输入故事、剧情段落或镜头设想。例如：雨夜街角咖啡馆，少女推门而入，收起透明雨伞坐到窗边，端起热拿铁望着窗外车流若有所思，随后收到一条手机消息露出微笑…"
+      <template v-else-if="showPipelineStage && activePipeline">
+        <nav class="stepperBar" aria-label="视频流水线阶段导航">
+          <button
+            v-for="step in stepItems"
+            :key="step.id"
+            type="button"
+            class="stepPill"
+            :class="{ active: activeStep === step.id, done: step.done, running: step.running }"
+            @click="goToStep(step.id)"
+          >
+            <span class="stepNum num">{{ step.num }}</span>
+            <div class="stepText">
+              <strong>{{ step.label }}</strong>
+              <span class="stepSub num">{{ step.sub }}</span>
+            </div>
+            <span v-if="step.running" class="stepPulseDot" />
+            <icon-check v-else-if="step.done" :size="14" class="stepDoneIcon" />
+          </button>
+        </nav>
+
+        <div
+          v-if="autoRunBannerVisible"
+          class="autoRunBanner"
+          :class="autoRunBannerClass"
+        >
+          <div class="bannerLeft">
+            <span v-if="activePipeline.data.autoRun.active" class="bannerDot" />
+            <strong>{{ autoRunTitle }}</strong>
+            <span class="bannerMsg">
+              {{ activePipeline.data.autoRun.error || activePipeline.data.autoRun.message }}
+            </span>
+          </div>
+          <div class="bannerRight">
+            <button
+              v-if="activePipeline.data.autoRun.active"
+              type="button"
+              class="studioBtn btnSm btnDanger"
+              @click="handleStopAutoRun"
+            >
+              <icon-player-stop :size="12" />
+              停止自动续跑
+            </button>
+            <button
+              v-else-if="activePipeline.data.autoRun.stage === 'failed'"
+              type="button"
+              class="studioBtn btnSm btnPrimary"
+              @click="handleStartAutoRun"
+            >
+              <icon-rotate :size="12" />
+              继续自动续跑
+            </button>
+            <button
+              v-else-if="activePipeline.data.autoRun.stage === 'done'"
+              type="button"
+              class="studioBtn btnSm btnPrimary"
+              @click="goToStep('video')"
+            >
+              <icon-video :size="12" />
+              查看成片
+            </button>
+            <button
+              v-if="!activePipeline.data.autoRun.active"
+              type="button"
+              class="studioBtn btnSm btnIcon btnGhost"
+              aria-label="关闭提示"
+              @click="dismissAutoRunBanner"
+            >
+              <icon-x :size="13" />
+            </button>
+          </div>
+        </div>
+
+        <div class="pipelineScroll">
+          <pipelinePlanStep
+            v-if="activeStep === 'plan'"
+            :pipeline="activePipeline"
+            :planning="planning"
+            :planElapsedMs="planElapsedMs"
+            :lastPlanDurationMs="lastPlanDurationMs"
+            :planError="planError"
+            :uploading="uploadingAsset"
+            :planSystemPrompt="planSystemPrompt"
+            :defaultPlanPrompt="bootstrap?.defaultPipelinePlanSystemPrompt || ''"
+            @mutate="mutatePipeline"
+            @pickCharacterImage="openPickerForCharacter"
+            @uploadCharacterImage="triggerUploadForCharacter"
+            @dropCharacterFiles="handleDropCharacterFiles"
+            @runPlan="handleRunPlan"
+            @stopPlan="stopPlan"
+            @goStep="goToStep"
+            @update:planSystemPrompt="planSystemPrompt = $event"
           />
 
-          <div class="stylePresetRow">
-            <div class="stylePresetHead">
-              <span class="fieldLabelText">画面风格预设</span>
-              <span class="mutedText">{{ currentStylePresetDesc }}</span>
-            </div>
-            <div class="stylePresetChips" role="group" aria-label="画面风格预设">
-              <button
-                v-for="preset in storyboardStylePresets"
-                :key="preset.id"
-                type="button"
-                class="studioChip"
-                :class="{ active: stylePresetId === preset.id }"
-                :title="preset.shortDesc"
-                @click="stylePresetId = preset.id"
-              >
-                {{ preset.label }}
-              </button>
-            </div>
-            <input
-              v-if="stylePresetId === 'custom'"
-              v-model="customStyleText"
-              class="studioInput customStyleInput"
-              maxlength="400"
-              placeholder="输入自定义画面与拍摄风格，例如：第一人称手机手持跟拍、夜店霓虹光斑、王家卫抽帧复古质感…"
-            />
+          <pipelineAssetsStep
+            v-else-if="activeStep === 'assets'"
+            :pipeline="activePipeline"
+            :batches="batches"
+            :submitting="submittingAssets"
+            :uploading="uploadingAsset"
+            @mutate="mutatePipeline"
+            @submitAllAssets="handleSubmitAssets()"
+            @submitLooks="handleSubmitAssets({ onlyLooks: true })"
+            @submitScenes="handleSubmitAssets({ onlyScenes: true })"
+            @generateSingleLook="handleGenerateSingleLook"
+            @generateSingleScene="handleGenerateSingleScene"
+            @pickLookOutfitRef="id => openPicker({ kind: 'lookOutfitRef', lookId: id })"
+            @uploadLookOutfitRef="id => triggerUpload({ kind: 'lookOutfitRef', lookId: id })"
+            @pickLookOverride="id => openPicker({ kind: 'lookOverride', lookId: id })"
+            @uploadLookOverride="id => triggerUpload({ kind: 'lookOverride', lookId: id })"
+            @pickSceneSource="id => openPicker({ kind: 'sceneSource', sceneId: id })"
+            @uploadSceneSource="id => triggerUpload({ kind: 'sceneSource', sceneId: id })"
+            @pickSceneOverride="id => openPicker({ kind: 'sceneOverride', sceneId: id })"
+            @uploadSceneOverride="id => triggerUpload({ kind: 'sceneOverride', sceneId: id })"
+            @goShots="goToStep('shots')"
+          />
+
+          <pipelineShotsStep
+            v-else-if="activeStep === 'shots'"
+            :pipeline="activePipeline"
+            :batches="batches"
+            :submitting="submittingShots"
+            :uploading="uploadingAsset"
+            @mutate="mutatePipeline"
+            @submitPendingShots="handleSubmitShots()"
+            @submitSelectedShots="ids => handleSubmitShots({ shotIds: ids, force: true })"
+            @generateSingleShot="id => handleSubmitShots({ shotIds: [id], force: true })"
+            @rerollShot="id => handleSubmitShots({ shotIds: [id], force: true, rerollSeed: true })"
+            @pickShotCustomRef="id => openPicker({ kind: 'shotCustomRef', shotId: id })"
+            @uploadShotCustomRef="id => triggerUpload({ kind: 'shotCustomRef', shotId: id })"
+            @dropShotFiles="handleDropShotFiles"
+            @goPlan="goToStep('plan')"
+            @goAssets="goToStep('assets')"
+          />
+
+          <pipelineVideoStep
+            v-else
+            :pipeline="activePipeline"
+            :batches="batches"
+            :h3ModelsReady="h3ModelsReady"
+            :generatingPrompts="generatingVideoPrompts"
+            :promptElapsedMs="videoPromptElapsedMs"
+            :promptError="videoPromptError"
+            :submittingVideo="submittingVideo"
+            :concatting="concatting"
+            :concatElapsedMs="concatElapsedMs"
+            :h3SingleSysPrompt="h3SingleSysPrompt"
+            :h3MultiSysPrompt="h3MultiSysPrompt"
+            @mutate="mutatePipeline"
+            @generateVideoPrompts="handleGenerateVideoPrompts"
+            @generateSingleShotPrompt="handleGenerateSingleShotVideoPrompt"
+            @stopGeneratePrompts="stopGenerateVideoPrompts"
+            @submitSingleShotVideo="handleSubmitSingleShotVideo"
+            @manualConcat="handleManualConcat"
+            @stopConcat="stopConcat"
+            @goShots="goToStep('shots')"
+            @update:h3SingleSysPrompt="h3SingleSysPrompt = $event"
+            @update:h3MultiSysPrompt="h3MultiSysPrompt = $event"
+          />
+        </div>
+
+        <footer class="pipelineFooterBar">
+          <div class="footerLeft">
+            <span v-if="liveProgress.maxSteps > 0" class="studioTag info num">
+              ComfyUI 采样 {{ liveProgress.step }} / {{ liveProgress.maxSteps }}
+            </span>
+            <span class="footerSummaryText num">{{ footerSummary }}</span>
           </div>
 
-          <div v-if="showSysPrompt" class="sysPromptBox">
-            <div class="sysPromptHeader">
-              <div class="sysPromptTitle">
-                <span class="mutedText">分镜提示词系统指令（针对 Qwen 参考图分镜优化）</span>
-                <span v-if="isUsingCustomDefaultSys" class="studioTag accent">已设自定义默认</span>
-              </div>
-              <div class="sysPromptBtns">
-                <select
-                  class="studioSelect sysRecipeSelect"
-                  :value="selectedSysRecipeId"
-                  @change="applySysRecipe(($event.target as HTMLSelectElement).value)"
-                >
-                  <option value="">
-                    {{ isUsingCustomDefaultSys ? "默认分镜系统词（自定义）" : "默认分镜系统词（内置）" }}
-                  </option>
-                  <option v-for="r in sysRecipes" :key="r.id" :value="r.id">{{ r.name }}</option>
-                </select>
-                <button
-                  type="button"
-                  class="studioBtn btnSm btnPrimary"
-                  :disabled="savingDefaultSysPrompt || !systemPrompt.trim() || (isUsingCustomDefaultSys && isCurrentSysDefault)"
-                  title="将当前分镜系统提示词保存为默认提示词"
-                  @click="saveDefaultSysPrompt"
-                >
-                  <icon-star-filled v-if="isUsingCustomDefaultSys && isCurrentSysDefault" :size="12" />
-                  <icon-device-floppy v-else :size="12" />
-                  {{ savingDefaultSysPrompt ? "保存中…" : (isUsingCustomDefaultSys && isCurrentSysDefault ? "已是默认" : "设为默认") }}
-                </button>
-                <button
-                  type="button"
-                  class="studioBtn btnSm btnGhost"
-                  :disabled="savingDefaultSysPrompt"
-                  @click="resetSysPrompt"
-                >
-                  {{ isUsingCustomDefaultSys ? "恢复内置默认" : "恢复默认" }}
-                </button>
-                <button type="button" class="studioBtn btnSm" @click="saveSysPromptRecipe">
-                  <icon-device-floppy :size="12" />
-                  存为配方
-                </button>
-              </div>
-            </div>
-            <textarea v-model="systemPrompt" class="studioTextarea" rows="6" />
-          </div>
-
-          <div class="scriptFooter">
-            <span v-if="generatingPrompts" class="mutedText num">
-              正在生成分镜提示词… 已耗时 {{ formatDuration(promptGenElapsedMs) }}
-            </span>
-            <span v-else-if="promptError" class="errorText">
-              {{ promptError }}<template v-if="lastPromptDurationMs !== null">（耗时 {{ formatDuration(lastPromptDurationMs) }}）</template>
-            </span>
-            <span v-else-if="lastPromptDurationMs !== null" class="mutedText num">
-              上次生成分镜提示词耗时 {{ formatDuration(lastPromptDurationMs) }}，生成后可逐镜微调。
-            </span>
-            <span v-else class="mutedText">
-              调用提示词生成器 API 生成 Qwen 分镜正向提示词，生成后可逐镜微调。
-            </span>
-            <div class="scriptBtns">
-              <button v-if="generatingPrompts" type="button" class="studioBtn btnDanger" @click="stopGeneratePrompts">
-                <icon-player-stop :size="13" />
-                停止生成
-              </button>
-              <button
-                v-else
-                type="button"
-                class="studioBtn btnPrimary"
-                :disabled="!scriptText.trim() || scriptText.length > 8000"
-                @click="handleGeneratePrompts"
-              >
-                <icon-wand :size="14" />
-                {{ shots.length ? "重新生成分镜提示词" : "生成分镜提示词" }}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <section
-          class="cardPanel storySection sharedDropSection"
-          :class="{ dropActive: sharedDragOver }"
-          @dragover="onSharedDragOver"
-          @dragleave="onSharedDragLeave"
-          @drop="onSharedDrop"
-        >
-          <div class="sectionHead">
-            <div class="sectionTitleGroup">
-              <strong>2. 整组共用参考图（1–3 张）</strong>
-              <span class="mutedText num">{{ sharedRefs.length }} / 3 · 支持人物库选图、点击或拖拽本地图片上传</span>
-            </div>
-            <div class="sectionActions">
-              <button
-                type="button"
-                class="studioBtn btnSm"
-                :disabled="sharedRefs.length >= 3 || submitting || checkingUpload"
-                @click="openPickerForShared(sharedRefs.length)"
-              >
-                <icon-photo-plus :size="13" />
-                从人物库选图
-              </button>
-              <button
-                type="button"
-                class="studioBtn btnSm"
-                :disabled="sharedRefs.length >= 3 || submitting || checkingUpload"
-                @click="triggerUploadForShared(sharedRefs.length)"
-              >
-                <icon-upload :size="13" />
-                本地上传
-              </button>
-            </div>
-          </div>
-
-          <div v-if="!sharedRefs.length" class="emptyRefHint">
-            <span class="mutedText">
-              {{ sharedDragOver
-                ? "松开鼠标上传参考图（最多 3 张）"
-                : "请添加或直接拖拽 1 至 3 张参考图至此（例如图 1 为主角人物图，图 2、图 3 可选场景或服装参考）。单个分镜可在下方按需替换。" }}
-            </span>
-          </div>
-
-          <div v-else class="refSlotRow">
-            <div
-              v-for="(item, idx) in sharedRefs"
-              :key="item.id"
-              class="refSlotCard"
-              :class="{ slotDropActive: sharedDragSlot === idx }"
-              @dragover.stop="onSharedSlotDragOver($event, idx)"
-              @dragleave="onSharedSlotDragLeave($event, idx)"
-              @drop.stop="onSharedSlotDrop($event, idx)"
+          <div class="footerRight">
+            <button
+              v-if="activePipeline.data.shots.length > 0 && !activePipeline.data.autoRun.active"
+              type="button"
+              class="studioBtn"
+              :disabled="startingAutoRun || planning"
+              title="自动串联执行所有未完成阶段：定妆与场景 ➔ 分镜画面 ➔ AI 写视频词 ➔ H3 视频与自动拼接"
+              @click="handleStartAutoRun"
             >
-              <img :src="refThumbUrl(item)" :alt="refDisplayName(item)" class="refThumb" />
-              <div class="refSlotInfo">
-                <div class="refSlotHead">
-                  <strong>图 {{ idx + 1 }}</strong>
-                  <span class="studioTag">{{ item.kind === "workspace" ? "人物库" : "本地上传" }}</span>
-                </div>
-                <span class="mutedText mono refName" :title="refDisplayName(item)">{{ refDisplayName(item) }}</span>
-                <div class="refSlotOps">
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnGhost"
-                    :disabled="submitting || checkingUpload"
-                    title="从人物库替换"
-                    @click="openPickerForShared(idx)"
-                  >
-                    <icon-photo :size="12" />
-                    换库图
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnGhost"
-                    :disabled="submitting || checkingUpload"
-                    title="上传本地图替换"
-                    @click="triggerUploadForShared(idx)"
-                  >
-                    <icon-replace :size="12" />
-                    换本地
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnIcon btnGhost"
-                    :disabled="submitting"
-                    title="移除参考图"
-                    aria-label="移除参考图"
-                    @click="removeSharedRef(idx)"
-                  >
-                    <icon-x :size="13" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+              <icon-bolt :size="14" />
+              {{ startingAutoRun ? "启动中…" : "一键全自动跑完" }}
+            </button>
 
-        <section class="cardPanel storySection">
-          <div class="sectionHead">
-            <div class="sectionTitleGroup">
-              <strong>3. 分镜提示词列表</strong>
-              <span class="mutedText">每镜独立走 QwenEdit 工作流渲染，可逐镜修改提示词或替换参考图</span>
-            </div>
-            <div class="sectionActions">
-              <button type="button" class="studioBtn btnSm btnPrimary" @click="addShot()">
-                <icon-plus :size="13" />
-                添加分镜
-              </button>
-              <button
-                v-if="shots.length > 0"
-                type="button"
-                class="studioBtn btnSm btnGhost"
-                @click="clearShots"
-              >
-                清空列表
-              </button>
-            </div>
-          </div>
-
-          <div v-if="!shots.length" class="emptyShotHint">
-            <span class="mutedText">
-              上方输入脚本文本并点击「生成分镜提示词」，或点击「添加分镜」手动编写分镜。
-            </span>
-          </div>
-
-          <div v-else class="shotList">
-            <article
-              v-for="(shot, idx) in shots"
-              :key="shot.id"
-              class="shotCard"
-              :class="{ shotDropActive: shotDragId === shot.id }"
-              @dragover="onShotDragOver($event, shot.id)"
-              @dragleave="onShotDragLeave($event, shot.id)"
-              @drop="onShotDrop($event, shot.id)"
+            <button
+              v-if="prevStep"
+              type="button"
+              class="studioBtn"
+              @click="goToStep(prevStep)"
             >
-              <div class="shotHead">
-                <div class="shotHeadLeft">
-                  <span class="studioTag accent num">第 {{ String(idx + 1).padStart(2, "0") }} 镜</span>
-                  <span class="mutedText num">{{ shot.prompt.length }} 字</span>
-                  <span v-if="shot.customRefs !== null" class="studioTag warn">
-                    自定义参考图 ({{ shot.customRefs.length }}/3)
-                  </span>
-                  <span v-else class="mutedText">
-                    沿用整组参考图 ({{ sharedRefs.length }} 张)
-                  </span>
-                </div>
+              ← 上一步
+            </button>
 
-                <div class="shotHeadOps">
-                  <button
-                    v-if="shot.customRefs === null"
-                    type="button"
-                    class="studioBtn btnSm"
-                    @click="enableCustomRefs(shot.id)"
-                  >
-                    <icon-replace :size="12" />
-                    替换本镜参考图
-                  </button>
-                  <button
-                    v-else
-                    type="button"
-                    class="studioBtn btnSm btnGhost"
-                    @click="resetShotRefs(shot.id)"
-                  >
-                    <icon-arrow-back-up :size="12" />
-                    恢复沿用整组
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnIcon btnGhost"
-                    :disabled="idx === 0"
-                    title="上移分镜"
-                    aria-label="上移分镜"
-                    @click="moveShot(idx, -1)"
-                  >
-                    <icon-arrow-up :size="13" />
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnIcon btnGhost"
-                    :disabled="idx === shots.length - 1"
-                    title="下移分镜"
-                    aria-label="下移分镜"
-                    @click="moveShot(idx, 1)"
-                  >
-                    <icon-arrow-down :size="13" />
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm btnIcon btnGhost"
-                    title="删除分镜"
-                    aria-label="删除分镜"
-                    @click="removeShot(shot.id)"
-                  >
-                    <icon-trash :size="13" />
-                  </button>
-                </div>
-              </div>
+            <button
+              v-if="activeStep === 'assets' && pendingAssetCount > 0"
+              type="button"
+              class="studioBtn btnPrimary"
+              :disabled="submittingAssets"
+              @click="handleSubmitAssets()"
+            >
+              <icon-player-play :size="14" />
+              生成待产资产 ({{ pendingAssetCount }})
+            </button>
 
-              <textarea
-                v-model="shot.prompt"
-                class="studioTextarea shotPromptInput"
-                rows="3"
-                placeholder="输入该分镜的 QwenEdit 正向画面提示词（景别、机位、动作神态、服装场景、光线等）…"
-              />
+            <button
+              v-else-if="activeStep === 'shots' && pendingShotCount > 0"
+              type="button"
+              class="studioBtn btnPrimary"
+              :disabled="submittingShots"
+              @click="handleSubmitShots()"
+            >
+              <icon-player-play :size="14" />
+              生成未出分镜 ({{ pendingShotCount }})
+            </button>
 
-              <div v-if="shot.customRefs !== null" class="shotCustomRefBar">
-                <div class="shotRefChips">
-                  <div v-for="(item, rIdx) in shot.customRefs" :key="item.id" class="miniRefChip">
-                    <img :src="refThumbUrl(item)" :alt="refDisplayName(item)" />
-                    <span class="mono miniRefName" :title="refDisplayName(item)">图{{ rIdx + 1 }} · {{ refDisplayName(item) }}</span>
-                    <button
-                      type="button"
-                      class="miniRefRemove"
-                      title="移除此参考图"
-                      aria-label="移除此参考图"
-                      @click="removeShotRef(shot.id, rIdx)"
-                    >
-                      <icon-x :size="12" />
-                    </button>
-                  </div>
-                </div>
-                <div class="shotRefBtns">
-                  <button
-                    type="button"
-                    class="studioBtn btnSm"
-                    :disabled="shot.customRefs.length >= 3 || submitting || checkingUpload"
-                    @click="openPickerForShot(shot.id, shot.customRefs.length)"
-                  >
-                    <icon-photo-plus :size="12" />
-                    人物库
-                  </button>
-                  <button
-                    type="button"
-                    class="studioBtn btnSm"
-                    :disabled="shot.customRefs.length >= 3 || submitting || checkingUpload"
-                    @click="triggerUploadForShot(shot.id, shot.customRefs.length)"
-                  >
-                    <icon-upload :size="12" />
-                    上传
-                  </button>
-                </div>
-              </div>
-              <span v-if="shot.customRefs !== null && !shot.customRefs.length" class="errorText">
-                该镜已开启自定义参考图，请至少添加 1 张参考图或点击「恢复沿用整组」
-              </span>
-            </article>
+            <button
+              v-else-if="activeStep === 'video'"
+              type="button"
+              class="studioBtn btnPrimary"
+              :disabled="!canSubmitVideoAction"
+              @click="handleSubmitVideo()"
+            >
+              <icon-sparkles v-if="submittingVideo" :size="14" />
+              <icon-video v-else :size="14" />
+              {{ videoFooterBtnText }}
+            </button>
+
+            <button
+              v-if="nextStep"
+              type="button"
+              class="studioBtn"
+              :class="{ btnPrimary: activeStep === 'plan' || (activeStep === 'assets' && pendingAssetCount === 0) || (activeStep === 'shots' && pendingShotCount === 0) }"
+              @click="goToStep(nextStep)"
+            >
+              下一步 →
+            </button>
           </div>
-        </section>
+        </footer>
+      </template>
 
-        <storyboardResults
-          :activeBatchId="activeBatchId"
-          :scriptText="scriptText"
-          :defaultStylePresetId="stylePresetId"
-          :defaultCustomStyle="customStyleText"
-          @update:activeBatchId="activeBatchId = $event"
-        />
+      <div v-else class="emptyPipelineStage">
+        <div class="emptyHero">
+          <div class="heroIcon">
+            <icon-movie :size="28" />
+          </div>
+          <h2>{{ workMode === "story" ? "从一句话到多集系列故事的视频流水线" : "从脚本到成片的独立短片流水线" }}</h2>
+          <p class="mutedText">
+            {{ workMode === "story"
+              ? "先设定世界观背景与全局画风，由 AI 将简单想法拓展为完整故事并拆分为多集剧集；全剧自动共享人物定妆照与固定场景，每集独立生成分镜与视频，最后还能一键串联为完整长视频。"
+              : "先通过 AI 拆解人物换装定妆照与固定场景空镜，再让下方分镜直接引用对应定妆/场景图保持高度一致，最后逐镜或合集生成 H3 视频并自动拼接成片。" }}
+          </p>
+          <div class="heroActions">
+            <button
+              v-if="workMode === 'story'"
+              type="button"
+              class="studioBtn btnPrimary btnLg"
+              :disabled="!currentRoot || creatingStory"
+              @click="handleCreateStory"
+            >
+              <icon-plus :size="15" />
+              {{ creatingStory ? "创建中…" : "新建系列故事（多集）" }}
+            </button>
+            <button
+              type="button"
+              class="studioBtn btnLg"
+              :class="{ btnPrimary: workMode === 'standalone' }"
+              :disabled="!currentRoot || creatingProject"
+              @click="workMode === 'story' ? switchWorkMode('standalone') : handleCreateProject()"
+            >
+              <icon-plus v-if="workMode === 'standalone'" :size="15" />
+              {{ workMode === "story"
+                ? (standalonePipelines.length ? `切换到独立短片 (${standalonePipelines.length})` : "或新建单集独立短片")
+                : (creatingProject ? "创建中…" : "新建独立短片项目") }}
+            </button>
+            <button
+              v-if="legacyStoryboardBatches.length > 0"
+              type="button"
+              class="studioBtn btnLg"
+              @click="setTab('queue')"
+            >
+              查看旧版分镜队列 ({{ legacyStoryboardBatches.length }})
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <aside v-if="drawerOpen" class="rightDrawer">
-      <div class="drawerHeader">
-        <span>QwenEdit 分镜渲染</span>
-        <span class="studioTag accent num">{{ shots.length }} 镜</span>
-      </div>
-
-      <div class="drawerScroll">
-        <div class="fieldGroup">
-          <div class="fieldLabel">
-            <span>保存到人物目录</span>
-            <span class="mutedText">在其下新建文件夹</span>
-          </div>
-          <select v-model="parentFolder" class="studioSelect" @change="parentFolderLocked = true">
-            <option v-for="opt in characterFolderOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-
-        <div class="fieldGroup">
-          <div class="fieldLabel">
-            <span>新建分镜文件夹名</span>
-            <button type="button" class="studioBtn btnSm btnGhost" @click="subfolderName = '分镜_{时间}'">
-              默认
-            </button>
-          </div>
-          <input v-model="subfolderName" class="studioInput mono" placeholder="例如：分镜_{时间} 或 第一幕" />
-          <div class="tokenRow">
-            <button type="button" class="studioChip" @click="subfolderName += '{时间}'">+ 时间</button>
-          </div>
-          <span v-if="folderCheck.ok" class="mutedText mono pathPreview">
-            保存至：{{ folderCheck.preview }}
-          </span>
-          <span v-else class="errorText">{{ folderCheck.message }}</span>
-        </div>
-
-        <div class="collapsible">
-          <button type="button" class="collapsibleHead" @click="showNeg = !showNeg">
-            <span>反向提示词</span>
-            <span class="mutedText">{{ negative.trim() ? `${negative.length} 字` : "未填写" }}</span>
-          </button>
-          <div v-if="showNeg" class="collapsibleBody">
-            <textarea v-model="negative" class="studioTextarea" rows="4" placeholder="填写需要避免的特征，可留空" />
-          </div>
-        </div>
-
-        <div class="gridTwo">
-          <div class="fieldGroup">
-            <span class="fieldLabel">输出尺寸</span>
-            <select v-model="sizeVal" class="studioSelect">
-              <optgroup v-for="group in groupedSizes" :key="group.label" :label="group.label">
-                <option v-for="[w, h] in group.items" :key="`${w}x${h}`" :value="`${w}x${h}`">
-                  {{ w }} × {{ h }}
-                </option>
-              </optgroup>
-            </select>
-          </div>
-
-          <div class="fieldGroup">
-            <span class="fieldLabel">审核策略</span>
-            <select v-model="approvalPolicy" class="studioSelect">
-              <option value="first">首张审核后继续</option>
-              <option value="none">全自动连续执行</option>
-              <option value="every">逐张审核确认</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="fieldGroup">
-          <span class="fieldLabel">起始种子（留空随机，顺延分配）</span>
-          <input v-model="seedText" class="studioInput mono" placeholder="随机" />
-          <span v-if="!seedCheck.ok" class="errorText">{{ seedCheck.message }}</span>
-        </div>
-
-        <paramsForm v-if="qwenSchema" :schema="qwenSchema" :values="params" @change="params = $event" />
-      </div>
-
-      <div class="drawerFooter">
-        <div class="footerSummary">
-          <strong class="num">共 {{ validShotCount }} 镜 · {{ width }}×{{ height }} PNG</strong>
-          <span class="mutedText">Qwen 2.1 Edit</span>
-        </div>
-        <span v-if="submitBlockReason" class="errorText">{{ submitBlockReason }}</span>
-        <button
-          type="button"
-          class="studioBtn btnPrimary btnLg submitBtn"
-          :disabled="!canSubmit"
-          @click="handleSubmitStoryboard"
-        >
-          <icon-sparkles v-if="submitting" :size="15" />
-          <icon-player-play v-else :size="15" />
-          {{ submitButtonText }}
-        </button>
-      </div>
-    </aside>
+    <pipelineInspector
+      v-if="drawerOpen && showPipelineStage && activePipeline"
+      :pipeline="activePipeline"
+      :activeStep="activeStep"
+      @mutate="mutatePipeline"
+      @h3ModelsReady="h3ModelsReady = $event"
+    />
 
     <input
       ref="uploadInputRef"
       type="file"
       hidden
+      multiple
       accept="image/png,image/jpeg,image/webp"
-      @change="handleUploadChange"
+      @change="handleUploadInputChange"
     />
 
     <workspaceImagePicker
@@ -545,16 +510,23 @@
       @select="handleWorkspacePicked"
     />
 
-    <div v-if="aiModalOpen" class="modalBackdrop" role="dialog" aria-modal="true" aria-label="配置提示词生成器 API 与模型" @click="aiModalOpen = false">
+    <div
+      v-if="aiModalOpen"
+      class="modalBackdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="配置 AI 模型 API"
+      @click="aiModalOpen = false"
+    >
       <form class="modalBox aiConfigModal" @click.stop @submit.prevent="handleSaveAiConfig">
         <div class="modalHead">
-          <span>提示词生成器 API 与模型配置</span>
+          <span>AI 提示词与策划模型配置</span>
           <button type="button" class="studioBtn btnSm btnIcon btnGhost" aria-label="关闭" @click="aiModalOpen = false">
             <icon-x :size="16" />
           </button>
         </div>
         <div class="modalBody aiConfigBody">
-          <span class="mutedText">与首页「提示词生成器」及「工作台设置」共享同一套 OpenAI 兼容配置。</span>
+          <span class="mutedText">与「提示词生成器」「工作台设置」共享同一套 OpenAI 兼容接口配置。</span>
 
           <div class="fieldGroup">
             <span class="fieldLabel">Chat Completions 接口地址</span>
@@ -577,10 +549,10 @@
             <input
               v-model="aiForm.model"
               class="studioInput mono"
-              list="storyboardAiModels"
+              list="pipelineAiModels"
               placeholder="输入或选择模型 ID"
             />
-            <datalist id="storyboardAiModels">
+            <datalist id="pipelineAiModels">
               <option v-for="m in remoteModels" :key="m" :value="m" />
             </datalist>
           </div>
@@ -620,130 +592,150 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
-  IconArrowBackUp,
-  IconArrowDown,
-  IconArrowUp,
+  IconArrowLeft,
+  IconBolt,
+  IconCheck,
   IconDeviceFloppy,
+  IconEdit,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconMovie,
-  IconPhoto,
-  IconPhotoPlus,
   IconPlayerPlay,
   IconPlayerStop,
   IconPlus,
   IconRefresh,
-  IconReplace,
+  IconRotate,
   IconSettings,
   IconSparkles,
-  IconStarFilled,
   IconTrash,
-  IconUpload,
-  IconWand,
+  IconVideo,
   IconX,
 } from "@tabler/icons-vue";
-import { fileToBase64, studioApi } from "../api";
-import paramsForm from "../components/paramsForm.vue";
-import storyboardResults from "../components/storyboardResults.vue";
+import { studioApi } from "../api";
+import pipelineAssetsStep from "../components/pipeline/pipelineAssetsStep.vue";
+import {
+  clonePlain,
+  findLiveJob,
+  isJobActiveStatus,
+  isLookEffectiveReady,
+  isSceneEffectiveReady,
+  isShotEffectiveReady,
+  makePipelineId,
+  validatePipelineImageFile,
+} from "../components/pipeline/pipelineHelpers";
+import pipelineInspector from "../components/pipeline/pipelineInspector.vue";
+import pipelinePlanStep from "../components/pipeline/pipelinePlanStep.vue";
+import pipelineShotsStep from "../components/pipeline/pipelineShotsStep.vue";
+import pipelineVideoStep from "../components/pipeline/pipelineVideoStep.vue";
+import storyHubView from "../components/pipeline/storyHubView.vue";
 import workspaceImagePicker, { type PickedWorkspaceImage } from "../components/workspaceImagePicker.vue";
 import { formatDuration } from "../naming";
-import { resolveStylePreset, storyboardStylePresets } from "../stylePresets";
-import type { ApprovalPolicy, WorkflowSchema } from "../types";
+import { resolveStylePreset } from "../stylePresets";
+import type {
+  PipelineCharacter,
+  PipelineCharacterLook,
+  PipelineImageSource,
+  PipelineScene,
+  PipelineShot,
+  PipelineStep,
+  VideoPipelineData,
+  VideoPipelineRecord,
+  VideoStoryData,
+  VideoStoryRecord,
+} from "../types";
 import { useStudio } from "../useStudio";
 
-type StoryboardRefItem =
-  | { id: string; kind: "workspace"; folder: string; filename: string; url: string }
-  | { id: string; kind: "upload"; file: File; previewUrl: string; filename: string };
-
-interface StoryboardShotDraft {
-  id: string;
-  prompt: string;
-  customRefs: StoryboardRefItem[] | null;
-}
-
-type RefSlotTarget =
-  | { scope: "shared"; slotIdx: number }
-  | { scope: "shot"; shotId: string; slotIdx: number };
+type ImageTarget =
+  | { kind: "storyCharacter"; characterId: string | null }
+  | { kind: "character"; characterId: string | null }
+  | { kind: "lookOutfitRef"; lookId: string }
+  | { kind: "lookOverride"; lookId: string }
+  | { kind: "sceneSource"; sceneId: string }
+  | { kind: "sceneOverride"; sceneId: string }
+  | { kind: "shotCustomRef"; shotId: string };
 
 const {
   bootstrap,
   scan,
   currentRoot,
-  recipes,
-  setRecipes,
   batches,
-  enqueueBatch,
-  applyBootstrap,
+  pipelines,
+  stories,
+  liveProgress,
+  refreshBatches,
+  refreshPipelines,
+  upsertPipeline,
+  removePipelineLocal,
+  upsertStory,
+  removeStoryLocal,
   applyAiProfile,
   pushToast,
+  setTab,
 } = useStudio();
 
-function makeId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function defaultParams(s?: WorkflowSchema): Record<string, boolean | number> {
-  if (!s) return {};
-  const out: Record<string, boolean | number> = {};
-  for (const field of s.params) out[field.key] = field.default;
-  return out;
-}
-
-function revokeRefItem(item: StoryboardRefItem) {
-  if (item.kind === "upload") URL.revokeObjectURL(item.previewUrl);
-}
-
-function revokeRefList(list: StoryboardRefItem[] | null) {
-  if (!list) return;
-  for (const item of list) revokeRefItem(item);
-}
-
-function cloneRefList(list: StoryboardRefItem[]): StoryboardRefItem[] {
-  return list.map(item =>
-    item.kind === "upload"
-      ? { id: makeId("ref"), kind: "upload", file: item.file, filename: item.filename, previewUrl: URL.createObjectURL(item.file) }
-      : { ...item, id: makeId("ref") },
-  );
-}
+const workMode = ref<"story" | "standalone">(
+  localStorage.getItem("avatarStudio.workMode") === "standalone" ? "standalone" : "story",
+);
+const activeStoryId = ref(localStorage.getItem("avatarStudio.activeStoryId") || "");
+const localStory = ref<VideoStoryRecord | null>(null);
+const storySavingState = ref<"idle" | "saving" | "saved">("idle");
+const creatingStory = ref(false);
+const activeEpisodeId = ref("");
+const inEpisodePipeline = ref(false);
+const storyExpandSystemPrompt = ref("");
+const expandingStory = ref(false);
+const expandElapsedMs = ref(0);
+const expandError = ref("");
+const expandAbort = shallowRef<AbortController>();
+let expandTimer: number | null = null;
+const rewritingEpisodeId = ref<string | null>(null);
+const openingEpisodeId = ref<string | null>(null);
+const storyConcatting = ref(false);
+const storyConcatElapsedMs = ref(0);
+const storyConcatAbort = shallowRef<AbortController>();
+let storyConcatTimer: number | null = null;
+let storyDirty = false;
+let storySaveDebounceTimer: number | null = null;
+let storyInFlightSave: Promise<void> | null = null;
 
 const drawerOpen = ref(true);
-const scriptText = ref(localStorage.getItem("avatarStudio.storyboard.script") || "");
-const stylePresetId = ref(localStorage.getItem("avatarStudio.storyboard.stylePreset") || "none");
-const customStyleText = ref(localStorage.getItem("avatarStudio.storyboard.customStyle") || "");
-const countMode = ref<"auto" | "fixed">(localStorage.getItem("avatarStudio.storyboard.countMode") === "fixed" ? "fixed" : "auto");
-const shotCount = ref(Number(localStorage.getItem("avatarStudio.storyboard.shotCount")) || 6);
-const showSysPrompt = ref(false);
-const selectedSysRecipeId = ref("");
-const systemPrompt = ref("");
-const savingDefaultSysPrompt = ref(false);
-const generatingPrompts = ref(false);
-const promptGenElapsedMs = ref(0);
-const lastPromptDurationMs = ref<number | null>(null);
-const promptError = ref("");
-const promptAbort = shallowRef<AbortController>();
-let promptTimer: number | null = null;
+const activePipelineId = ref(localStorage.getItem("avatarStudio.activePipelineId") || "");
+const localPipeline = ref<VideoPipelineRecord | null>(null);
+const savingState = ref<"idle" | "saving" | "saved">("idle");
+const creatingProject = ref(false);
+const uploadingAsset = ref(false);
+const h3ModelsReady = ref(false);
 
-const sharedRefs = ref<StoryboardRefItem[]>([]);
-const shots = ref<StoryboardShotDraft[]>([]);
-const checkingUpload = ref(false);
+const planSystemPrompt = ref("");
+const h3SingleSysPrompt = ref("");
+const h3MultiSysPrompt = ref("");
+
+const planning = ref(false);
+const planElapsedMs = ref(0);
+const lastPlanDurationMs = ref<number | null>(null);
+const planError = ref("");
+const planAbort = shallowRef<AbortController>();
+let planTimer: number | null = null;
+
+const submittingAssets = ref(false);
+const submittingShots = ref(false);
+const submittingVideo = ref(false);
+const startingAutoRun = ref(false);
+
+const generatingVideoPrompts = ref(false);
+const videoPromptElapsedMs = ref(0);
+const videoPromptError = ref("");
+const videoPromptAbort = shallowRef<AbortController>();
+let videoPromptTimer: number | null = null;
+
+const concatting = ref(false);
+const concatElapsedMs = ref(0);
+const concatAbort = shallowRef<AbortController>();
+let concatTimer: number | null = null;
+
 const uploadInputRef = ref<HTMLInputElement | null>(null);
 const pickerOpen = ref(false);
-const sharedDragOver = ref(false);
-const sharedDragSlot = ref<number | null>(null);
-const shotDragId = ref<string | null>(null);
-let activeRefTarget: RefSlotTarget | null = null;
-
-const parentFolder = ref(".");
-const parentFolderLocked = ref(false);
-const subfolderName = ref(localStorage.getItem("avatarStudio.storyboard.subfolder") || "分镜_{时间}");
-const negative = ref(localStorage.getItem("avatarStudio.storyboard.negative") ?? bootstrap.value?.defaults.negative ?? "");
-const showNeg = ref(false);
-const sizeVal = ref(localStorage.getItem("avatarStudio.storyboard.size") || "1280x720");
-const seedText = ref("");
-const approvalPolicy = ref<ApprovalPolicy>(bootstrap.value?.defaultApprovalPolicy || "first");
-const qwenSchema = computed(() => bootstrap.value?.workflows.qwen);
-const params = ref<Record<string, boolean | number>>(defaultParams(qwenSchema.value));
-const submitting = ref(false);
+let pendingImageTarget: ImageTarget | null = null;
 
 const aiModalOpen = ref(false);
 const savingAi = ref(false);
@@ -756,637 +748,1564 @@ const aiForm = reactive({
   apiKey: "",
 });
 
-const activeBatchId = ref("");
-const sysRecipes = computed(() => recipes.value.filter(r => r.scope === "ai_system"));
-const savedDefaultSysPrompt = computed(() => bootstrap.value?.storyboardSystemPrompt ?? null);
-const effectiveDefaultSysPrompt = computed(
-  () => savedDefaultSysPrompt.value || bootstrap.value?.defaultStoryboardSystemPrompt || "",
-);
-const isUsingCustomDefaultSys = computed(() => Boolean(savedDefaultSysPrompt.value));
-const isCurrentSysDefault = computed(
-  () => Boolean(systemPrompt.value.trim()) && systemPrompt.value === effectiveDefaultSysPrompt.value,
-);
-const resolvedStyle = computed(() => resolveStylePreset(stylePresetId.value, customStyleText.value));
-const currentStylePresetDesc = computed(() => {
-  const found = storyboardStylePresets.find(p => p.id === stylePresetId.value);
-  return found?.shortDesc ?? "";
-});
+const dismissedAutoRunAt = ref(0);
+let dirty = false;
+let saveDebounceTimer: number | null = null;
+let inFlightSave: Promise<void> | null = null;
 
-watch(qwenSchema, s => {
-  if (s && !Object.keys(params.value).length) params.value = defaultParams(s);
-}, { immediate: true });
-
-watch(bootstrap, data => {
-  if (!data) return;
-  if (!systemPrompt.value) {
-    systemPrompt.value = data.storyboardSystemPrompt || data.defaultStoryboardSystemPrompt || "";
-  }
-  if (!negative.value && data.defaults.negative && localStorage.getItem("avatarStudio.storyboard.negative") === null) {
-    negative.value = data.defaults.negative;
-  }
-}, { immediate: true });
-
-watch(scriptText, val => localStorage.setItem("avatarStudio.storyboard.script", val));
-watch(stylePresetId, val => localStorage.setItem("avatarStudio.storyboard.stylePreset", val));
-watch(customStyleText, val => localStorage.setItem("avatarStudio.storyboard.customStyle", val));
-watch(countMode, val => localStorage.setItem("avatarStudio.storyboard.countMode", val));
-watch(shotCount, val => localStorage.setItem("avatarStudio.storyboard.shotCount", String(val)));
-watch(subfolderName, val => localStorage.setItem("avatarStudio.storyboard.subfolder", val));
-watch(negative, val => localStorage.setItem("avatarStudio.storyboard.negative", val));
-watch(sizeVal, val => localStorage.setItem("avatarStudio.storyboard.size", val));
-
-const characterFolderOptions = computed(() => {
-  const topFolders = new Map<string, number>();
-  for (const entry of scan.value?.folders ?? []) {
-    if (entry.folder === ".") continue;
-    const top = entry.folder.split("/")[0]!;
-    topFolders.set(top, (topFolders.get(top) ?? 0) + entry.files.length);
-  }
-  const options: { value: string; label: string }[] = [...topFolders.entries()].map(([name, count]) => ({
-    value: name,
-    label: `${name} (${count} 张图)`,
-  }));
-  options.push({ value: ".", label: "工作区根目录" });
-  return options;
-});
-
-let lastWorkspaceRoot = "";
-watch(scan, nextScan => {
-  if (!nextScan) return;
-  if (nextScan.root !== lastWorkspaceRoot) {
-    lastWorkspaceRoot = nextScan.root;
-    sharedRefs.value = sharedRefs.value.filter(item => item.kind !== "workspace");
-    shots.value = shots.value.map(shot => (
-      shot.customRefs ? { ...shot, customRefs: shot.customRefs.filter(item => item.kind !== "workspace") } : shot
-    ));
-    parentFolderLocked.value = false;
-  }
-  const available = new Set(characterFolderOptions.value.map(o => o.value));
-  if (!available.has(parentFolder.value)) {
-    parentFolder.value = characterFolderOptions.value[0]?.value ?? ".";
-  }
-}, { immediate: true });
-
-const storyboardBatches = computed(() =>
-  batches.value.filter(b => b.mode === "storyboard" && (!currentRoot.value || b.workspaceRoot === currentRoot.value)),
+watch(
+  () => bootstrap.value?.defaultPipelinePlanSystemPrompt,
+  val => {
+    if (val && !planSystemPrompt.value) planSystemPrompt.value = val;
+  },
+  { immediate: true },
 );
 
-watch(storyboardBatches, list => {
-  if (!list.length) {
-    activeBatchId.value = "";
-    return;
-  }
-  if (!activeBatchId.value || !list.some(b => b.id === activeBatchId.value)) {
-    activeBatchId.value = list[0]!.id;
-  }
-}, { immediate: true });
-
-const width = computed(() => Number(sizeVal.value.split("x")[0]) || 1280);
-const height = computed(() => Number(sizeVal.value.split("x")[1]) || 720);
-
-const groupedSizes = computed(() => {
-  const all = bootstrap.value?.sizes || [[1280, 720], [1024, 1024]];
-  return [
-    { label: "横图（推荐分镜）", items: all.filter(([w, h]) => w > h) },
-    { label: "正方形", items: all.filter(([w, h]) => w === h) },
-    { label: "竖图", items: all.filter(([w, h]) => w < h) },
-  ];
-});
-
-const seedCheck = computed(() => {
-  if (!seedText.value.trim()) return { ok: true as const, value: null as number | null };
-  const n = Number(seedText.value.trim());
-  if (!Number.isSafeInteger(n) || n < 0) return { ok: false as const, message: "种子需为非负整数", value: null };
-  return { ok: true as const, value: n };
-});
-
-const folderCheck = computed(() => {
-  const raw = subfolderName.value.trim();
-  if (!raw) return { ok: false as const, message: "请输入新建分镜文件夹名" };
-  const stamp = new Date().toLocaleString("sv-SE", { hour12: false }).replaceAll(":", "-");
-  const rendered = raw.replaceAll("{时间}", stamp).trim();
-  if (!rendered || rendered === ".studio-trash" || /[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(rendered)) {
-    return { ok: false as const, message: "文件夹名不能包含路径或特殊符号" };
-  }
-  if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(rendered)) {
-    return { ok: false as const, message: "该名称为系统保留名称，请更换" };
-  }
-  if (rendered.length > 100) return { ok: false as const, message: "文件夹名过长" };
-  const rel = parentFolder.value === "." ? rendered : `${parentFolder.value}/${rendered}`;
-  return { ok: true as const, preview: `${rel}/01.png` };
-});
-
-const validShotCount = computed(() => shots.value.filter(s => s.prompt.trim()).length);
-
-const submitBlockReason = computed(() => {
-  if (!currentRoot.value) return "请先加载一个工作区目录";
-  if (!shots.value.length) return "";
-  if (shots.value.some(s => !s.prompt.trim())) return "存在空的分镜提示词，请填写完整或删除该镜";
-  for (let i = 0; i < shots.value.length; i++) {
-    const s = shots.value[i]!;
-    const refs = s.customRefs !== null ? s.customRefs : sharedRefs.value;
-    if (!refs.length) return `第 ${String(i + 1).padStart(2, "0")} 镜缺少参考图，请先添加整组共用或本镜参考图`;
-  }
-  return "";
-});
-
-const canSubmit = computed(() =>
-  !submitting.value
-  && !checkingUpload.value
-  && Boolean(currentRoot.value)
-  && shots.value.length > 0
-  && !submitBlockReason.value
-  && folderCheck.value.ok
-  && seedCheck.value.ok,
+watch(
+  () => bootstrap.value?.defaultStoryExpandSystemPrompt,
+  val => {
+    if (val && !storyExpandSystemPrompt.value) storyExpandSystemPrompt.value = val;
+  },
+  { immediate: true },
 );
 
-const submitButtonText = computed(() => {
-  if (submitting.value) return "正在加入队列…";
-  if (shots.value.length > 1 && approvalPolicy.value === "first") {
-    return `生成分镜（首张审核 · 共 ${shots.value.length} 镜）`;
-  }
-  return `开始生成分镜（共 ${shots.value.length} 镜）`;
-});
+const workspacePipelines = computed(() =>
+  pipelines.value.filter(p => !currentRoot.value || p.workspaceRoot === currentRoot.value),
+);
 
-function refThumbUrl(item: StoryboardRefItem): string {
-  return item.kind === "workspace" ? item.url : item.previewUrl;
+const standalonePipelines = computed(() =>
+  workspacePipelines.value.filter(p => !p.data.storyId),
+);
+
+const workspaceStories = computed(() =>
+  stories.value.filter(s => !currentRoot.value || s.workspaceRoot === currentRoot.value),
+);
+
+const activeStory = computed(() => localStory.value);
+const showPipelineStage = computed(() =>
+  workMode.value === "standalone" ? Boolean(activePipeline.value) : (inEpisodePipeline.value && Boolean(activePipeline.value)),
+);
+
+const legacyStoryboardBatches = computed(() =>
+  batches.value.filter(b => b.mode === "storyboard" && !b.config.pipelineId && (!currentRoot.value || b.workspaceRoot === currentRoot.value)),
+);
+
+watch(
+  workspaceStories,
+  list => {
+    if (!list.length) {
+      activeStoryId.value = "";
+      localStory.value = null;
+      if (workMode.value === "story") {
+        inEpisodePipeline.value = false;
+        activeEpisodeId.value = "";
+      }
+      return;
+    }
+    const found = list.find(s => s.id === activeStoryId.value);
+    if (!found) {
+      activeStoryId.value = list[0]!.id;
+      localStorage.setItem("avatarStudio.activeStoryId", activeStoryId.value);
+      localStory.value = clonePlain(list[0]!);
+      storyDirty = false;
+      return;
+    }
+    if (!localStory.value || localStory.value.id !== found.id) {
+      localStory.value = clonePlain(found);
+      storyDirty = false;
+      return;
+    }
+    if (!storyDirty) {
+      localStory.value = clonePlain(found);
+    } else {
+      localStory.value.data.storyFolder = found.data.storyFolder;
+      localStory.value.data.sharedLooks = clonePlain(found.data.sharedLooks);
+      localStory.value.data.sharedScenes = clonePlain(found.data.sharedScenes);
+      localStory.value.data.compiledVideos = clonePlain(found.data.compiledVideos);
+      for (const sEp of found.data.episodes) {
+        const tEp = localStory.value.data.episodes.find(e => e.id === sEp.id);
+        if (tEp && sEp.pipelineId && !tEp.pipelineId) tEp.pipelineId = sEp.pipelineId;
+      }
+    }
+  },
+  { immediate: true, deep: true },
+);
+
+watch(
+  [workspacePipelines, workMode, inEpisodePipeline],
+  ([list, mode, inEp]) => {
+    const pool = mode === "standalone" ? list.filter(p => !p.data.storyId) : list;
+    if (mode === "story" && !inEp) return;
+    if (!pool.length) {
+      activePipelineId.value = "";
+      localPipeline.value = null;
+      return;
+    }
+    const found = pool.find(p => p.id === activePipelineId.value);
+    if (!found) {
+      activePipelineId.value = pool[0]!.id;
+      if (mode === "standalone") localStorage.setItem("avatarStudio.activePipelineId", activePipelineId.value);
+      localPipeline.value = clonePlain(pool[0]!);
+      dirty = false;
+      return;
+    }
+    if (!localPipeline.value || localPipeline.value.id !== found.id) {
+      localPipeline.value = clonePlain(found);
+      dirty = false;
+      return;
+    }
+    if (!dirty) {
+      localPipeline.value = clonePlain(found);
+    } else {
+      // 仅合并后端实时状态字段，避免覆盖用户正在输入的文本。
+      mergeServerRuntimeFields(localPipeline.value, found);
+    }
+  },
+  { immediate: true, deep: true },
+);
+
+function mergeServerRuntimeFields(target: VideoPipelineRecord, server: VideoPipelineRecord) {
+  target.data.autoRun = clonePlain(server.data.autoRun);
+  target.data.outputFolder = server.data.outputFolder;
+  target.data.assetsFolder = server.data.assetsFolder;
+  target.data.assetBatchIds = [...server.data.assetBatchIds];
+  target.data.storyboardBatchIds = [...server.data.storyboardBatchIds];
+  target.data.videoBatchIds = [...server.data.videoBatchIds];
+  target.data.stitchedVideos = clonePlain(server.data.stitchedVideos);
+  if (server.data.mergedH3Prompt && !target.data.mergedH3Prompt) {
+    target.data.mergedH3Prompt = server.data.mergedH3Prompt;
+    target.data.mergedH3PromptDurationMs = server.data.mergedH3PromptDurationMs;
+  }
+  for (const sLook of server.data.looks) {
+    const tLook = target.data.looks.find(l => l.id === sLook.id);
+    if (tLook) {
+      tLook.outputFolder = sLook.outputFolder;
+      tLook.outputFile = sLook.outputFile;
+      tLook.batchId = sLook.batchId;
+      tLook.jobId = sLook.jobId;
+      tLook.seed = sLook.seed;
+      tLook.imageVersion = sLook.imageVersion ?? tLook.imageVersion ?? null;
+      tLook.status = sLook.status;
+      tLook.error = sLook.error;
+    }
+  }
+  for (const sScene of server.data.scenes) {
+    const tScene = target.data.scenes.find(s => s.id === sScene.id);
+    if (tScene) {
+      tScene.outputFolder = sScene.outputFolder;
+      tScene.outputFile = sScene.outputFile;
+      tScene.batchId = sScene.batchId;
+      tScene.jobId = sScene.jobId;
+      tScene.seed = sScene.seed;
+      tScene.imageVersion = sScene.imageVersion ?? tScene.imageVersion ?? null;
+      tScene.status = sScene.status;
+      tScene.error = sScene.error;
+    }
+  }
+  for (const sShot of server.data.shots) {
+    const tShot = target.data.shots.find(s => s.id === sShot.id);
+    if (tShot) {
+      tShot.outputFolder = sShot.outputFolder;
+      tShot.outputFile = sShot.outputFile;
+      tShot.batchId = sShot.batchId;
+      tShot.jobId = sShot.jobId;
+      tShot.seed = sShot.seed;
+      tShot.imageVersion = sShot.imageVersion ?? tShot.imageVersion ?? null;
+      tShot.status = sShot.status;
+      tShot.error = sShot.error;
+      tShot.videoBatchId = sShot.videoBatchId;
+      tShot.videoJobId = sShot.videoJobId;
+      tShot.videoOutputFile = sShot.videoOutputFile;
+      if (sShot.h3Prompt && !tShot.h3Prompt) {
+        tShot.h3Prompt = sShot.h3Prompt;
+        tShot.h3PromptDurationMs = sShot.h3PromptDurationMs;
+      }
+    }
+  }
 }
 
-function refDisplayName(item: StoryboardRefItem): string {
-  if (item.kind === "upload") return item.filename;
-  return item.folder === "." ? item.filename : `${item.folder}/${item.filename}`;
+const activePipeline = computed(() => localPipeline.value);
+const activeStep = computed<PipelineStep>(() => activePipeline.value?.data.activeStep ?? "plan");
+
+async function switchWorkMode(next: "story" | "standalone") {
+  if (workMode.value === next) return;
+  await flushSave();
+  await flushStorySave();
+  workMode.value = next;
+  localStorage.setItem("avatarStudio.workMode", next);
+  if (next === "story") {
+    inEpisodePipeline.value = false;
+    activeEpisodeId.value = "";
+  } else {
+    inEpisodePipeline.value = false;
+    const savedId = localStorage.getItem("avatarStudio.activePipelineId") || "";
+    const target = standalonePipelines.value.find(p => p.id === savedId) ?? standalonePipelines.value[0] ?? null;
+    activePipelineId.value = target?.id ?? "";
+    localPipeline.value = target ? clonePlain(target) : null;
+    dirty = false;
+  }
 }
 
-function applySysRecipe(id: string) {
-  selectedSysRecipeId.value = id;
-  if (!id) {
-    systemPrompt.value = effectiveDefaultSysPrompt.value;
-    return;
-  }
-  const found = sysRecipes.value.find(r => r.id === id);
-  if (found) systemPrompt.value = found.prompt;
+async function selectStory(id: string) {
+  if (id === activeStoryId.value) return;
+  await flushStorySave();
+  activeStoryId.value = id;
+  localStorage.setItem("avatarStudio.activeStoryId", id);
+  const target = workspaceStories.value.find(s => s.id === id) ?? null;
+  localStory.value = target ? clonePlain(target) : null;
+  storyDirty = false;
 }
 
-async function saveDefaultSysPrompt() {
-  const content = systemPrompt.value;
-  if (!content.trim() || savingDefaultSysPrompt.value) return;
-  if (content.length > 16000) {
-    pushToast({ kind: "error", text: "系统提示词不能超过 16000 个字符" });
+function scheduleStorySave() {
+  storyDirty = true;
+  if (storySaveDebounceTimer !== null) window.clearTimeout(storySaveDebounceTimer);
+  storySaveDebounceTimer = window.setTimeout(() => {
+    storySaveDebounceTimer = null;
+    void flushStorySave();
+  }, 550);
+}
+
+async function flushStorySave(): Promise<void> {
+  if (storySaveDebounceTimer !== null) {
+    window.clearTimeout(storySaveDebounceTimer);
+    storySaveDebounceTimer = null;
+  }
+  if (!storyDirty || !localStory.value) {
+    if (storyInFlightSave) await storyInFlightSave;
     return;
   }
-  savingDefaultSysPrompt.value = true;
+  const snapshot = clonePlain(localStory.value);
+  storyDirty = false;
+  storySavingState.value = "saving";
+  const run = studioApi.saveStory({
+    id: snapshot.id,
+    title: snapshot.title,
+    data: snapshot.data,
+  }).then(saved => {
+    upsertStory(saved);
+    storySavingState.value = "saved";
+  }).catch(error => {
+    storyDirty = true;
+    storySavingState.value = "idle";
+    pushToast({ kind: "error", text: `保存故事失败：${error instanceof Error ? error.message : String(error)}` });
+  }).finally(() => {
+    if (storyInFlightSave === run) storyInFlightSave = null;
+  });
+  storyInFlightSave = run;
+  await run;
+}
+
+function mutateStory(updater: (draft: VideoStoryData) => void) {
+  if (!localStory.value) return;
+  updater(localStory.value.data);
+  scheduleStorySave();
+}
+
+async function handleCreateStory() {
+  if (!currentRoot.value || creatingStory.value) return;
+  await flushStorySave();
+  creatingStory.value = true;
   try {
-    const updated = await studioApi.updateSettings({ storyboardSystemPrompt: content });
-    applyBootstrap(updated);
-    selectedSysRecipeId.value = "";
-    pushToast({ kind: "success", text: "已设为默认分镜系统提示词" });
+    const firstTopFolder = scan.value?.folders.find(f => f.folder !== ".")?.folder.split("/")[0] || ".";
+    const created = await studioApi.createStory({
+      root: currentRoot.value,
+      parentFolder: firstTopFolder,
+      aspectRatio: "16:9",
+    });
+    upsertStory(created);
+    activeStoryId.value = created.id;
+    localStorage.setItem("avatarStudio.activeStoryId", created.id);
+    localStory.value = clonePlain(created);
+    storyDirty = false;
+    inEpisodePipeline.value = false;
+    activeEpisodeId.value = "";
+    pushToast({ kind: "success", text: `已新建系列故事「${created.title}」` });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
-    savingDefaultSysPrompt.value = false;
+    creatingStory.value = false;
   }
 }
 
-async function resetSysPrompt() {
-  if (isUsingCustomDefaultSys.value) {
-    const ok = await ElMessageBox.confirm(
-      "将清除自定义的默认分镜系统提示词，并恢复为系统内置默认提示词，确定继续？",
-      "恢复内置默认",
-      {
-        confirmButtonText: "恢复内置默认",
-        cancelButtonText: "取消",
-        type: "warning",
-      },
-    ).then(() => true, () => false);
-    if (!ok) return;
-    savingDefaultSysPrompt.value = true;
-    try {
-      const updated = await studioApi.updateSettings({ storyboardSystemPrompt: null });
-      applyBootstrap(updated);
-      selectedSysRecipeId.value = "";
-      systemPrompt.value = updated.defaultStoryboardSystemPrompt || "";
-      pushToast({ kind: "info", text: "已恢复为系统内置默认分镜提示词" });
-    } catch (error) {
-      pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      savingDefaultSysPrompt.value = false;
-    }
-    return;
-  }
-  selectedSysRecipeId.value = "";
-  systemPrompt.value = bootstrap.value?.defaultStoryboardSystemPrompt || "";
-}
-
-async function saveSysPromptRecipe() {
-  if (!systemPrompt.value.trim()) return;
-  const res = await ElMessageBox.prompt("输入分镜系统提示词配方名称：", "保存系统词配方", {
-    inputValue: "分镜提示词系统指令",
-    confirmButtonText: "保存",
-    cancelButtonText: "取消",
-  }).catch(() => null);
-  const name = res?.value?.trim();
-  if (!name) return;
+async function handleRenameStory() {
+  const current = activeStory.value;
+  if (!current) return;
   try {
-    const saved = await studioApi.saveRecipe({
-      name,
-      scope: "ai_system",
-      prompt: systemPrompt.value,
-      isDefault: false,
+    const { value } = await ElMessageBox.prompt("请输入新的系列故事名称", "重命名故事", {
+      inputValue: current.title,
+      confirmButtonText: "保存",
+      cancelButtonText: "取消",
+      inputValidator: val => (val && val.trim().length <= 120 ? true : "请输入 1 至 120 个字符的名称"),
     });
-    setRecipes(saved.recipes);
-    selectedSysRecipeId.value = saved.saved.id;
-    pushToast({ kind: "success", text: `已保存配方「${name}」` });
+    const nextTitle = value.trim();
+    if (!nextTitle || nextTitle === current.title) return;
+    current.title = nextTitle;
+    storyDirty = true;
+    await flushStorySave();
+    pushToast({ kind: "success", text: `故事已重命名为「${nextTitle}」` });
+  } catch {
+    // 用户取消
+  }
+}
+
+async function handleDeleteStory() {
+  const current = activeStory.value;
+  if (!current) return;
+  const ok = await ElMessageBox.confirm(
+    `确定删除系列故事「${current.title}」的配置记录吗？已保存在工作区磁盘中的所有剧集图片和视频文件不会被删除。`,
+    "删除故事记录",
+    { confirmButtonText: "确认删除", cancelButtonText: "取消", type: "warning" },
+  ).then(() => true, () => false);
+  if (!ok) return;
+  try {
+    await studioApi.deleteStory(current.id);
+    removeStoryLocal(current.id);
+    inEpisodePipeline.value = false;
+    activeEpisodeId.value = "";
+    pushToast({ kind: "info", text: `已删除故事记录「${current.title}」` });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   }
 }
 
-function stopPromptTimer() {
-  if (promptTimer !== null) {
-    window.clearInterval(promptTimer);
-    promptTimer = null;
+function stopExpandTimer() {
+  if (expandTimer !== null) {
+    window.clearInterval(expandTimer);
+    expandTimer = null;
   }
 }
 
-async function handleGeneratePrompts() {
-  const requirement = scriptText.value.trim();
-  if (generatingPrompts.value || !requirement) return;
-  if (shots.value.length > 0) {
-    const ok = await ElMessageBox.confirm("重新生成分镜提示词会替换当前分镜列表，确定继续？", "确认替换", {
-      confirmButtonText: "继续生成",
-      cancelButtonText: "取消",
-      type: "warning",
-    }).then(() => true, () => false);
+async function handleExpandStory() {
+  const current = activeStory.value;
+  if (!current || expandingStory.value || !current.data.premise.trim()) return;
+  if (current.data.episodes.length > 0) {
+    const ok = await ElMessageBox.confirm(
+      "重新拓展故事会替换当前的大纲与剧集规划列表（已生成的历史文件不会被删除），确定继续？",
+      "确认重新拓展",
+      { confirmButtonText: "继续拓展", cancelButtonText: "取消", type: "warning" },
+    ).then(() => true, () => false);
     if (!ok) return;
   }
+
   const controller = new AbortController();
-  promptAbort.value = controller;
-  generatingPrompts.value = true;
-  promptError.value = "";
+  expandAbort.value = controller;
+  expandingStory.value = true;
+  expandError.value = "";
   const startedAt = performance.now();
-  promptGenElapsedMs.value = 0;
-  stopPromptTimer();
-  promptTimer = window.setInterval(() => {
-    promptGenElapsedMs.value = Math.round(performance.now() - startedAt);
+  expandElapsedMs.value = 0;
+  stopExpandTimer();
+  expandTimer = window.setInterval(() => {
+    expandElapsedMs.value = Math.round(performance.now() - startedAt);
   }, 100);
+
   try {
-    const targetCount = countMode.value === "auto" ? 0 : Math.min(30, Math.max(1, Math.round(shotCount.value || 4)));
-    const style = resolvedStyle.value;
-    const styledRequirement = style.imagePrompt
-      ? `【画面风格预设：${style.label}】\n每一条分镜提示词都必须贯彻以下视觉与拍摄风格：${style.imagePrompt}\n\n【剧情与分镜内容】\n${requirement}`
-      : requirement;
-    const { prompts } = await studioApi.generatePrompts(
-      styledRequirement,
-      targetCount,
-      systemPrompt.value.trim() || effectiveDefaultSysPrompt.value,
+    const d = current.data;
+    const style = resolveStylePreset(d.stylePresetId, d.customStyleText);
+    const episodeCount = d.episodeCountMode === "auto" ? 0 : Math.min(20, Math.max(2, Math.round(d.targetEpisodeCount || 4)));
+    const expanded = await studioApi.expandStory(
+      {
+        background: d.background.trim(),
+        premise: d.premise.trim(),
+        episodeCount,
+        aspectRatio: d.aspectRatio,
+        styleLabel: style.label,
+        stylePrompt: style.imagePrompt,
+        characters: d.characters.map(c => ({ name: c.name, description: c.description })),
+        systemPrompt: storyExpandSystemPrompt.value.trim() || bootstrap.value?.defaultStoryExpandSystemPrompt || undefined,
+      },
       controller.signal,
     );
     if (controller.signal.aborted) return;
-    if (!prompts.length) throw new Error("未生成有效的分镜提示词，请重试");
-    const elapsed = Math.round(performance.now() - startedAt);
-    lastPromptDurationMs.value = elapsed;
-    for (const shot of shots.value) revokeRefList(shot.customRefs);
-    shots.value = prompts.map(p => ({
-      id: makeId("shot"),
-      prompt: p,
-      customRefs: null,
-    }));
-    pushToast({ kind: "success", text: `已生成 ${prompts.length} 条分镜提示词（耗时 ${formatDuration(elapsed)}）` });
+
+    mutateStory(draft => {
+      draft.outline = expanded.outline;
+      draft.episodes = expanded.episodes.map((ep, idx) => ({
+        id: makePipelineId("ep"),
+        episodeNumber: idx + 1,
+        title: ep.title,
+        synopsis: ep.synopsis,
+        continuityNote: ep.continuityNote,
+        suggestedShots: ep.suggestedShots,
+        pipelineId: null,
+      }));
+      if (expanded.title && current.title.startsWith("新系列故事")) {
+        current.title = expanded.title;
+      }
+    });
+    await flushStorySave();
+    pushToast({
+      kind: "success",
+      text: `已拓展完整故事并规划 ${expanded.episodes.length} 集剧集（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）`,
+    });
   } catch (error) {
-    lastPromptDurationMs.value = Math.round(performance.now() - startedAt);
     if (!controller.signal.aborted) {
-      promptError.value = error instanceof Error ? error.message : String(error);
+      expandError.value = error instanceof Error ? error.message : String(error);
     }
   } finally {
-    stopPromptTimer();
-    if (promptAbort.value === controller) promptAbort.value = undefined;
-    generatingPrompts.value = false;
+    stopExpandTimer();
+    if (expandAbort.value === controller) expandAbort.value = undefined;
+    expandingStory.value = false;
   }
 }
 
-function stopGeneratePrompts() {
-  promptAbort.value?.abort();
+function stopExpandStory() {
+  expandAbort.value?.abort();
 }
 
-function openPickerForShared(slotIdx: number) {
-  activeRefTarget = { scope: "shared", slotIdx };
-  pickerOpen.value = true;
-}
+async function handleRewriteStoryEpisode(episodeId: string) {
+  const current = activeStory.value;
+  if (!current || rewritingEpisodeId.value) return;
+  const epIdx = current.data.episodes.findIndex(e => e.id === episodeId);
+  if (epIdx < 0) return;
+  const ep = current.data.episodes[epIdx]!;
+  let feedback = "";
+  try {
+    const res = await ElMessageBox.prompt(
+      "可选填写修改方向（留空则直接让 AI 结合全剧大纲与上下集扩写润色本集）",
+      `AI 重写第 ${String(epIdx + 1).padStart(2, "0")} 集 · ${ep.title}`,
+      {
+        inputPlaceholder: "例如：增加一个雨夜换装转场、加重情感冲突、结尾留悬念…",
+        confirmButtonText: "开始重写",
+        cancelButtonText: "取消",
+      },
+    );
+    feedback = (res.value || "").trim();
+  } catch {
+    return;
+  }
 
-function openPickerForShot(shotId: string, slotIdx: number) {
-  activeRefTarget = { scope: "shot", shotId, slotIdx };
-  pickerOpen.value = true;
-}
-
-function triggerUploadForShared(slotIdx: number) {
-  activeRefTarget = { scope: "shared", slotIdx };
-  uploadInputRef.value?.click();
-}
-
-function triggerUploadForShot(shotId: string, slotIdx: number) {
-  activeRefTarget = { scope: "shot", shotId, slotIdx };
-  uploadInputRef.value?.click();
-}
-
-function putRefIntoTarget(target: RefSlotTarget, item: StoryboardRefItem) {
-  if (target.scope === "shared") {
-    const next = [...sharedRefs.value];
-    const old = next[target.slotIdx];
-    if (old) revokeRefItem(old);
-    if (target.slotIdx < next.length) next[target.slotIdx] = item;
-    else if (next.length < 3) next.push(item);
-    sharedRefs.value = next;
-    if (target.slotIdx === 0 && item.kind === "workspace" && !parentFolderLocked.value) {
-      const top = item.folder === "." ? "." : item.folder.split("/")[0]!;
-      if (characterFolderOptions.value.some(o => o.value === top)) {
-        parentFolder.value = top;
+  rewritingEpisodeId.value = episodeId;
+  try {
+    const d = current.data;
+    const style = resolveStylePreset(d.stylePresetId, d.customStyleText);
+    const prev = epIdx > 0 ? d.episodes[epIdx - 1] : null;
+    const next = epIdx < d.episodes.length - 1 ? d.episodes[epIdx + 1] : null;
+    const rewritten = await studioApi.rewriteStoryEpisode({
+      storyTitle: current.title,
+      background: d.background,
+      outline: d.outline,
+      episodeNumber: epIdx + 1,
+      currentTitle: ep.title,
+      currentSynopsis: ep.synopsis,
+      prevSummary: prev ? `第${epIdx}集《${prev.title}》：${prev.synopsis}` : "",
+      nextSummary: next ? `第${epIdx + 2}集《${next.title}》：${next.synopsis}` : "",
+      feedback,
+      characters: d.characters.map(c => ({ name: c.name, description: c.description })),
+      styleLabel: style.label,
+      stylePrompt: style.imagePrompt,
+    });
+    mutateStory(draft => {
+      const target = draft.episodes.find(item => item.id === episodeId);
+      if (target) {
+        target.title = rewritten.title;
+        target.synopsis = rewritten.synopsis;
+        target.continuityNote = rewritten.continuityNote;
+        target.suggestedShots = rewritten.suggestedShots;
       }
-    }
-    return;
+    });
+    await flushStorySave();
+    pushToast({ kind: "success", text: `第 ${String(epIdx + 1).padStart(2, "0")} 集剧情已重写更新` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    rewritingEpisodeId.value = null;
   }
-  const shot = shots.value.find(s => s.id === target.shotId);
-  if (!shot) {
-    revokeRefItem(item);
-    return;
-  }
-  const current = shot.customRefs ?? [];
-  const next = [...current];
-  const old = next[target.slotIdx];
-  if (old) revokeRefItem(old);
-  if (target.slotIdx < next.length) next[target.slotIdx] = item;
-  else if (next.length < 3) next.push(item);
-  shot.customRefs = next;
 }
 
-function handleWorkspacePicked(picked: PickedWorkspaceImage) {
-  if (!activeRefTarget) return;
-  const target = activeRefTarget;
-  activeRefTarget = null;
-  putRefIntoTarget(target, {
-    id: makeId("ref"),
-    kind: "workspace",
-    folder: picked.folder,
-    filename: picked.filename,
-    url: picked.url,
+async function handleOpenStoryEpisode(episodeId: string) {
+  const current = activeStory.value;
+  if (!current || openingEpisodeId.value) return;
+  await flushSave();
+  await flushStorySave();
+  openingEpisodeId.value = episodeId;
+  try {
+    const res = await studioApi.openStoryEpisode({
+      storyId: current.id,
+      episodeId,
+    });
+    upsertStory(res.story);
+    localStory.value = clonePlain(res.story);
+    storyDirty = false;
+    upsertPipeline(res.pipeline);
+    activeEpisodeId.value = episodeId;
+    activePipelineId.value = res.pipeline.id;
+    localPipeline.value = clonePlain(res.pipeline);
+    dirty = false;
+    inEpisodePipeline.value = true;
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    openingEpisodeId.value = null;
+  }
+}
+
+async function returnToStoryHub() {
+  await flushSave();
+  inEpisodePipeline.value = false;
+  activeEpisodeId.value = "";
+}
+
+function stopStoryConcatTimer() {
+  if (storyConcatTimer !== null) {
+    window.clearInterval(storyConcatTimer);
+    storyConcatTimer = null;
+  }
+}
+
+async function handleConcatStoryEpisodes(clips: { folder: string; filename: string }[]) {
+  const current = activeStory.value;
+  if (!current || storyConcatting.value || clips.length < 2) return;
+  await flushStorySave();
+  const controller = new AbortController();
+  storyConcatAbort.value = controller;
+  storyConcatting.value = true;
+  const startedAt = performance.now();
+  storyConcatElapsedMs.value = 0;
+  stopStoryConcatTimer();
+  storyConcatTimer = window.setInterval(() => {
+    storyConcatElapsedMs.value = Math.round(performance.now() - startedAt);
+  }, 150);
+
+  try {
+    const res = await studioApi.concatStoryEpisodes(
+      { storyId: current.id, clips },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return;
+    upsertStory(res.story);
+    localStory.value = clonePlain(res.story);
+    storyDirty = false;
+    pushToast({
+      kind: "success",
+      text: `已将 ${res.stitched.clipCount} 集成片串联为 ${res.stitched.filename}（耗时 ${formatDuration(res.stitched.durationMs)}）`,
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+    }
+  } finally {
+    stopStoryConcatTimer();
+    if (storyConcatAbort.value === controller) storyConcatAbort.value = undefined;
+    storyConcatting.value = false;
+  }
+}
+
+function stopConcatStoryEpisodes() {
+  storyConcatAbort.value?.abort();
+}
+
+async function selectPipeline(id: string) {
+  if (id === activePipelineId.value) return;
+  await flushSave();
+  activePipelineId.value = id;
+  localStorage.setItem("avatarStudio.activePipelineId", id);
+  const target = workspacePipelines.value.find(p => p.id === id) ?? null;
+  localPipeline.value = target ? clonePlain(target) : null;
+  dirty = false;
+}
+
+function scheduleSave() {
+  dirty = true;
+  if (saveDebounceTimer !== null) window.clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = window.setTimeout(() => {
+    saveDebounceTimer = null;
+    void flushSave();
+  }, 550);
+}
+
+async function flushSave(): Promise<void> {
+  if (saveDebounceTimer !== null) {
+    window.clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  if (!dirty || !localPipeline.value) {
+    if (inFlightSave) await inFlightSave;
+    return;
+  }
+  const snapshot = clonePlain(localPipeline.value);
+  dirty = false;
+  savingState.value = "saving";
+  const run = studioApi.savePipeline({
+    id: snapshot.id,
+    title: snapshot.title,
+    data: snapshot.data,
+  }).then(saved => {
+    upsertPipeline(saved);
+    savingState.value = "saved";
+  }).catch(error => {
+    dirty = true;
+    savingState.value = "idle";
+    pushToast({ kind: "error", text: `保存项目失败：${error instanceof Error ? error.message : String(error)}` });
+  }).finally(() => {
+    if (inFlightSave === run) inFlightSave = null;
+  });
+  inFlightSave = run;
+  await run;
+}
+
+function mutatePipeline(updater: (draft: VideoPipelineData) => void) {
+  if (!localPipeline.value) return;
+  updater(localPipeline.value.data);
+  scheduleSave();
+}
+
+function goToStep(step: PipelineStep) {
+  mutatePipeline(draft => {
+    draft.activeStep = step;
   });
 }
 
-async function validateUploadFile(file: File) {
-  if (!/\.(png|jpe?g|webp)$/i.test(file.name) || (file.type && !/^image\/(png|jpeg|webp)$/.test(file.type))) {
-    throw new Error("参考图仅支持 PNG、JPEG 和 WebP 格式");
-  }
-  if (file.size > 16 * 1024 * 1024) throw new Error("单张参考图不能超过 16 MB");
-  try {
-    const bitmap = await createImageBitmap(file);
-    bitmap.close();
-  } catch {
-    throw new Error(`无法读取图片「${file.name}」，请重新选择`);
+const stepOrder: PipelineStep[] = ["plan", "assets", "shots", "video"];
+const prevStep = computed<PipelineStep | null>(() => {
+  const idx = stepOrder.indexOf(activeStep.value);
+  return idx > 0 ? stepOrder[idx - 1]! : null;
+});
+const nextStep = computed<PipelineStep | null>(() => {
+  const idx = stepOrder.indexOf(activeStep.value);
+  return idx >= 0 && idx < stepOrder.length - 1 ? stepOrder[idx + 1]! : null;
+});
+
+const pendingLookCount = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return 0;
+  return d.looks.filter(l => !l.useBaseDirectly && !isLookEffectiveReady(d, l)).length;
+});
+const pendingSceneCount = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return 0;
+  return d.scenes.filter(s => s.mode !== "direct" && !isSceneEffectiveReady(s)).length;
+});
+const pendingAssetCount = computed(() => pendingLookCount.value + pendingSceneCount.value);
+
+const readyShotCount = computed(() =>
+  (activePipeline.value?.data.shots ?? []).filter(isShotEffectiveReady).length,
+);
+const pendingShotCount = computed(() =>
+  (activePipeline.value?.data.shots ?? []).filter(s => !isShotEffectiveReady(s)).length,
+);
+
+const isAssetsRunning = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return false;
+  return d.looks.some(l => isJobActiveStatus(findLiveJob(batches.value, l.batchId, l.jobId)?.status))
+    || d.scenes.some(s => isJobActiveStatus(findLiveJob(batches.value, s.batchId, s.jobId)?.status));
+});
+
+const isShotsRunning = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return false;
+  return d.shots.some(s => isJobActiveStatus(findLiveJob(batches.value, s.batchId, s.jobId)?.status));
+});
+
+const pipelineVideoBatches = computed(() =>
+  activePipeline.value
+    ? batches.value.filter(b => b.mode === "h3" && b.config.pipelineId === activePipeline.value!.id)
+    : [],
+);
+
+const isVideoRunning = computed(() =>
+  pipelineVideoBatches.value.some(b => ["running", "queued", "pausing"].includes(b.state))
+  || generatingVideoPrompts.value
+  || concatting.value,
+);
+
+const finalVideoCount = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return 0;
+  const mergedSaved = pipelineVideoBatches.value
+    .filter(b => b.config.mergedStoryboardVideo)
+    .flatMap(b => b.items)
+    .filter(j => j.status === "saved").length;
+  return d.stitchedVideos.length + mergedSaved;
+});
+
+const singleVideoSavedCount = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return 0;
+  return d.shots.filter(s => findLiveJob(batches.value, s.videoBatchId, s.videoJobId)?.status === "saved").length;
+});
+
+const stepItems = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return [];
+  const totalAssets = d.looks.length + d.scenes.length;
+  const readyAssets = d.looks.filter(l => isLookEffectiveReady(d, l)).length
+    + d.scenes.filter(isSceneEffectiveReady).length;
+  return [
+    {
+      id: "plan" as PipelineStep,
+      num: "01",
+      label: "脚本策划",
+      sub: d.shots.length ? `${d.shots.length} 镜 · ${d.characters.length} 人` : "输入剧情与角色",
+      done: d.shots.length > 0,
+      running: planning.value,
+    },
+    {
+      id: "assets" as PipelineStep,
+      num: "02",
+      label: "定妆定景",
+      sub: totalAssets ? `就绪 ${readyAssets}/${totalAssets}` : "无需前置资产",
+      done: totalAssets > 0 && pendingAssetCount.value === 0,
+      running: isAssetsRunning.value,
+    },
+    {
+      id: "shots" as PipelineStep,
+      num: "03",
+      label: "分镜画面",
+      sub: d.shots.length ? `出图 ${readyShotCount.value}/${d.shots.length}` : "待策划",
+      done: d.shots.length > 0 && readyShotCount.value === d.shots.length,
+      running: isShotsRunning.value,
+    },
+    {
+      id: "video" as PipelineStep,
+      num: "04",
+      label: "视频成片",
+      sub: finalVideoCount.value > 0
+        ? `成片 ${finalVideoCount.value} 条`
+        : singleVideoSavedCount.value > 0
+          ? `单镜 ${singleVideoSavedCount.value} 条`
+          : "待生成视频",
+      done: finalVideoCount.value > 0 || (d.shots.length > 0 && singleVideoSavedCount.value === d.shots.length),
+      running: isVideoRunning.value,
+    },
+  ];
+});
+
+const autoRunBannerVisible = computed(() => {
+  const ar = activePipeline.value?.data.autoRun;
+  if (!ar) return false;
+  if (ar.active) return true;
+  if (ar.stage === "idle") return false;
+  return ar.updatedAt > dismissedAutoRunAt.value;
+});
+
+const autoRunBannerClass = computed(() => {
+  const ar = activePipeline.value?.data.autoRun;
+  if (!ar) return "";
+  if (ar.stage === "failed") return "danger";
+  if (ar.stage === "done") return "success";
+  if (ar.stage === "paused") return "warn";
+  return "info";
+});
+
+const autoRunTitle = computed(() => {
+  const ar = activePipeline.value?.data.autoRun;
+  if (!ar) return "";
+  const map: Record<string, string> = {
+    assets: "全自动流水线 · 正在生成定妆照与固定场景",
+    shots: "全自动流水线 · 正在批量渲染分镜图",
+    videoPrompts: "全自动流水线 · AI 正在编写 H3 视频提示词",
+    video: "全自动流水线 · 正在渲染 H3 视频与成片",
+    paused: "全自动流水线 · 已暂停",
+    failed: "全自动流水线 · 执行受阻",
+    done: "全自动流水线 · 全部完成",
+  };
+  return map[ar.stage] || "全自动流水线";
+});
+
+function dismissAutoRunBanner() {
+  if (activePipeline.value) {
+    dismissedAutoRunAt.value = activePipeline.value.data.autoRun.updatedAt;
   }
 }
 
-async function addUploadedFiles(files: File[], target: RefSlotTarget) {
-  if (!files.length || submitting.value || checkingUpload.value) return;
-  const isReplace = target.scope === "shared"
-    ? target.slotIdx < sharedRefs.value.length
-    : (() => {
-        const s = shots.value.find(item => item.id === target.shotId);
-        return Boolean(s?.customRefs && target.slotIdx < s.customRefs.length);
-      })();
-  const currentCount = target.scope === "shared"
-    ? sharedRefs.value.length
-    : (shots.value.find(item => item.id === target.shotId)?.customRefs?.length ?? 0);
-  const maxAccept = isReplace ? 1 : 3 - currentCount;
-  if (maxAccept <= 0) {
-    pushToast({ kind: "error", text: "最多只能添加 3 张参考图，可拖到已有参考图上进行替换" });
+const selectedReadyShotsForVideo = computed(() => {
+  const ready = (activePipeline.value?.data.shots ?? []).filter(isShotEffectiveReady);
+  const picked = ready.filter(s => s.selectedForVideo !== false);
+  return picked.length ? picked : ready;
+});
+
+const canSubmitVideoAction = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d || submittingVideo.value || generatingVideoPrompts.value || !h3ModelsReady.value) return false;
+  if (!selectedReadyShotsForVideo.value.length) return false;
+  if (d.videoMode === "merged") {
+    return selectedReadyShotsForVideo.value.length <= 9 && Boolean(d.mergedH3Prompt.trim());
+  }
+  return selectedReadyShotsForVideo.value.every(s => Boolean(s.h3Prompt.trim()));
+});
+
+const videoFooterBtnText = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return "生成视频";
+  if (submittingVideo.value) return "提交中…";
+  if (d.videoMode === "merged") return `生成多镜合集视频 (${selectedReadyShotsForVideo.value.length} 镜)`;
+  return `生成 ${selectedReadyShotsForVideo.value.length} 条分镜视频${d.autoConcat && selectedReadyShotsForVideo.value.length >= 2 ? "并拼接" : ""}`;
+});
+
+const footerSummary = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d) return "";
+  if (activeStep.value === "plan") {
+    return `${d.aspectRatio} · ${d.characters.length} 位基础人物 · ${d.shots.length} 镜`;
+  }
+  if (activeStep.value === "assets") {
+    return pendingAssetCount.value > 0
+      ? `还有 ${pendingAssetCount.value} 项定妆/场景待生成`
+      : "全部定妆与固定场景已就绪，可进入分镜出图";
+  }
+  if (activeStep.value === "shots") {
+    return `分镜图已出 ${readyShotCount.value} / ${d.shots.length} · 尺寸 ${d.imageSize}`;
+  }
+  return d.videoMode === "merged"
+    ? `多镜直出模式 · ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}`
+    : `逐镜模式 · 已选 ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}${d.autoConcat ? " · 自动拼接" : ""}`;
+});
+
+async function handleCreateProject() {
+  if (!currentRoot.value || creatingProject.value) return;
+  await flushSave();
+  creatingProject.value = true;
+  try {
+    const firstTopFolder = scan.value?.folders.find(f => f.folder !== ".")?.folder.split("/")[0] || ".";
+    const created = await studioApi.createPipeline({
+      root: currentRoot.value,
+      parentFolder: firstTopFolder,
+      aspectRatio: "16:9",
+    });
+    upsertPipeline(created);
+    activePipelineId.value = created.id;
+    localStorage.setItem("avatarStudio.activePipelineId", created.id);
+    localPipeline.value = clonePlain(created);
+    dirty = false;
+    pushToast({ kind: "success", text: `已新建视频项目「${created.title}」` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    creatingProject.value = false;
+  }
+}
+
+async function handleRenameProject() {
+  const current = activePipeline.value;
+  if (!current) return;
+  try {
+    const { value } = await ElMessageBox.prompt("请输入新的视频项目名称", "重命名项目", {
+      inputValue: current.title,
+      confirmButtonText: "保存",
+      cancelButtonText: "取消",
+      inputValidator: val => (val && val.trim().length <= 120 ? true : "请输入 1 至 120 个字符的项目名称"),
+    });
+    const nextTitle = value.trim();
+    if (!nextTitle || nextTitle === current.title) return;
+    current.title = nextTitle;
+    dirty = true;
+    await flushSave();
+    pushToast({ kind: "success", text: `已重命名为「${nextTitle}」` });
+  } catch {
+    // 用户取消
+  }
+}
+
+async function handleDeleteProject() {
+  const current = activePipeline.value;
+  if (!current) return;
+  const ok = await ElMessageBox.confirm(
+    `确定删除视频项目「${current.title}」的配置记录吗？已保存在工作区磁盘中的图片与视频文件不会被删除。`,
+    "删除项目记录",
+    { confirmButtonText: "确认删除", cancelButtonText: "取消", type: "warning" },
+  ).then(() => true, () => false);
+  if (!ok) return;
+  try {
+    await studioApi.deletePipeline(current.id);
+    removePipelineLocal(current.id);
+    pushToast({ kind: "info", text: `已删除项目记录「${current.title}」` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+function openPicker(target: ImageTarget) {
+  pendingImageTarget = target;
+  pickerOpen.value = true;
+}
+
+function triggerUpload(target: ImageTarget) {
+  pendingImageTarget = target;
+  uploadInputRef.value?.click();
+}
+
+function openPickerForCharacter(characterId: string | null) {
+  openPicker({ kind: "character", characterId });
+}
+
+function triggerUploadForCharacter(characterId: string | null) {
+  triggerUpload({ kind: "character", characterId });
+}
+
+function applyImageSourceToTarget(target: ImageTarget, source: PipelineImageSource, defaultLabel?: string) {
+  if (target.kind === "storyCharacter") {
+    mutateStory(draft => {
+      if (target.characterId) {
+        const char = draft.characters.find(c => c.id === target.characterId);
+        if (char) char.baseImage = source;
+      } else {
+        const nextIdx = draft.characters.length + 1;
+        const guessedName = defaultLabel?.replace(/\.[^.]+$/, "").slice(0, 20) || `角色 ${nextIdx}`;
+        draft.characters.push({
+          id: makePipelineId("char"),
+          name: guessedName,
+          description: "",
+          baseImage: source,
+        });
+        if (draft.characters.length === 1 && source.kind === "workspace" && !draft.storyFolder) {
+          draft.parentFolder = source.folder === "." ? "." : source.folder.split("/")[0]!;
+        }
+      }
+    });
     return;
   }
-  const batch = files.slice(0, maxAccept);
-  if (files.length > maxAccept) {
-    pushToast({ kind: "warn", text: `最多支持 3 张参考图，已自动选取前 ${maxAccept} 张` });
+  mutatePipeline(draft => {
+    if (target.kind === "character") {
+      if (target.characterId) {
+        const char = draft.characters.find(c => c.id === target.characterId);
+        if (char) char.baseImage = source;
+      } else {
+        const nextIdx = draft.characters.length + 1;
+        const guessedName = defaultLabel?.replace(/\.[^.]+$/, "").slice(0, 20) || `角色 ${nextIdx}`;
+        const char: PipelineCharacter = {
+          id: makePipelineId("char"),
+          name: guessedName,
+          description: "",
+          baseImage: source,
+        };
+        draft.characters.push(char);
+        if (draft.characters.length === 1 && source.kind === "workspace" && !draft.outputFolder) {
+          const top = source.folder === "." ? "." : source.folder.split("/")[0]!;
+          draft.parentFolder = top;
+        }
+      }
+      return;
+    }
+    if (target.kind === "lookOutfitRef") {
+      const look = draft.looks.find(l => l.id === target.lookId);
+      if (look) look.outfitRefImage = source;
+      return;
+    }
+    if (target.kind === "lookOverride") {
+      const look = draft.looks.find(l => l.id === target.lookId);
+      if (look) {
+        look.overrideImage = source;
+        look.imageVersion = Date.now();
+        look.status = "ready";
+        look.error = null;
+      }
+      return;
+    }
+    if (target.kind === "sceneSource") {
+      const scene = draft.scenes.find(s => s.id === target.sceneId);
+      if (scene) {
+        scene.sourceImage = source;
+        scene.imageVersion = Date.now();
+        if (scene.mode === "direct") scene.status = "ready";
+      }
+      return;
+    }
+    if (target.kind === "sceneOverride") {
+      const scene = draft.scenes.find(s => s.id === target.sceneId);
+      if (scene) {
+        scene.overrideImage = source;
+        scene.imageVersion = Date.now();
+        scene.status = "ready";
+        scene.error = null;
+      }
+      return;
+    }
+    if (target.kind === "shotCustomRef") {
+      const shot = draft.shots.find(s => s.id === target.shotId);
+      if (shot && shot.refs.length < 3) {
+        shot.refs.push({ kind: "image", source, label: defaultLabel });
+      }
+    }
+  });
+}
+
+function handleWorkspacePicked(picked: PickedWorkspaceImage) {
+  const target = pendingImageTarget;
+  pendingImageTarget = null;
+  if (!target) return;
+  const folderLabel = picked.folder === "." ? picked.filename : picked.folder.split("/")[0];
+  applyImageSourceToTarget(
+    target,
+    { kind: "workspace", folder: picked.folder, filename: picked.filename },
+    folderLabel,
+  );
+}
+
+async function uploadFilesForTarget(files: File[], target: ImageTarget) {
+  if (!files.length || uploadingAsset.value) return;
+  if (target.kind === "storyCharacter") {
+    const story = activeStory.value;
+    if (!story) return;
+    uploadingAsset.value = true;
+    try {
+      const batch = target.characterId === null ? files.slice(0, 6) : files.slice(0, 1);
+      await Promise.all(batch.map(validatePipelineImageFile));
+      for (const file of batch) {
+        const uploaded = await studioApi.uploadStoryAsset(story.id, file);
+        applyImageSourceToTarget(
+          target,
+          { kind: "storyAsset", storyId: story.id, assetId: uploaded.assetId, filename: uploaded.filename },
+          file.name,
+        );
+      }
+      await flushStorySave();
+    } catch (error) {
+      pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      uploadingAsset.value = false;
+    }
+    return;
   }
-  checkingUpload.value = true;
+  const current = activePipeline.value;
+  if (!current) return;
+  uploadingAsset.value = true;
   try {
-    await Promise.all(batch.map(validateUploadFile));
-    batch.forEach((file, offset) => {
-      const slotIdx = isReplace ? target.slotIdx : currentCount + offset;
-      const nextTarget: RefSlotTarget = target.scope === "shared"
-        ? { scope: "shared", slotIdx }
-        : { scope: "shot", shotId: target.shotId, slotIdx };
-      putRefIntoTarget(nextTarget, {
-        id: makeId("ref"),
-        kind: "upload",
-        file,
-        filename: file.name,
-        previewUrl: URL.createObjectURL(file),
-      });
-    });
+    const batch = target.kind === "character" && target.characterId === null ? files.slice(0, 6) : files.slice(0, 1);
+    await Promise.all(batch.map(validatePipelineImageFile));
+    for (const file of batch) {
+      const uploaded = await studioApi.uploadPipelineAsset(current.id, file);
+      applyImageSourceToTarget(
+        target,
+        { kind: "pipelineAsset", assetId: uploaded.assetId, filename: uploaded.filename },
+        file.name,
+      );
+    }
+    await flushSave();
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
-    checkingUpload.value = false;
+    uploadingAsset.value = false;
   }
 }
 
-async function handleUploadChange(event: Event) {
-  const input = event.currentTarget as HTMLInputElement;
+async function handleDropStoryCharacterFiles(files: File[]) {
+  await uploadFilesForTarget(files, { kind: "storyCharacter", characterId: null });
+}
+
+async function handleUploadInputChange(e: Event) {
+  const input = e.currentTarget as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = "";
-  const target = activeRefTarget;
-  activeRefTarget = null;
+  const target = pendingImageTarget;
+  pendingImageTarget = null;
   if (!files.length || !target) return;
-  await addUploadedFiles(files, target);
+  await uploadFilesForTarget(files, target);
 }
 
-function hasFileTransfer(event: DragEvent): boolean {
-  return Boolean(event.dataTransfer?.types.includes("Files"));
+async function handleDropCharacterFiles(files: File[]) {
+  await uploadFilesForTarget(files, { kind: "character", characterId: null });
 }
 
-function isLeavingCurrentTarget(event: DragEvent): boolean {
-  const current = event.currentTarget as HTMLElement | null;
-  return !(current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget));
-}
-
-function onSharedDragOver(event: DragEvent) {
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-  sharedDragOver.value = true;
-}
-
-function onSharedDragLeave(event: DragEvent) {
-  if (!isLeavingCurrentTarget(event)) return;
-  sharedDragOver.value = false;
-  sharedDragSlot.value = null;
-}
-
-async function onSharedDrop(event: DragEvent) {
-  sharedDragOver.value = false;
-  sharedDragSlot.value = null;
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  await addUploadedFiles(files, { scope: "shared", slotIdx: sharedRefs.value.length });
-}
-
-function onSharedSlotDragOver(event: DragEvent, idx: number) {
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-  sharedDragOver.value = false;
-  sharedDragSlot.value = idx;
-}
-
-function onSharedSlotDragLeave(event: DragEvent, idx: number) {
-  if (!isLeavingCurrentTarget(event)) return;
-  if (sharedDragSlot.value === idx) sharedDragSlot.value = null;
-}
-
-async function onSharedSlotDrop(event: DragEvent, idx: number) {
-  sharedDragOver.value = false;
-  sharedDragSlot.value = null;
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  await addUploadedFiles(files.slice(0, 1), { scope: "shared", slotIdx: idx });
-}
-
-function onShotDragOver(event: DragEvent, shotId: string) {
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-  shotDragId.value = shotId;
-}
-
-function onShotDragLeave(event: DragEvent, shotId: string) {
-  if (!isLeavingCurrentTarget(event)) return;
-  if (shotDragId.value === shotId) shotDragId.value = null;
-}
-
-async function onShotDrop(event: DragEvent, shotId: string) {
-  if (shotDragId.value === shotId) shotDragId.value = null;
-  if (submitting.value || checkingUpload.value || !hasFileTransfer(event)) return;
-  event.preventDefault();
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  if (!files.length) return;
-  const shot = shots.value.find(s => s.id === shotId);
+async function handleDropShotFiles(shotId: string, files: File[]) {
+  const current = activePipeline.value;
+  if (!current || !files.length || uploadingAsset.value) return;
+  const shot = current.data.shots.find(s => s.id === shotId);
   if (!shot) return;
-  const wasInherited = shot.customRefs === null;
-  if (wasInherited) shot.customRefs = [];
-  await addUploadedFiles(files, { scope: "shot", shotId, slotIdx: shot.customRefs!.length });
-  if (wasInherited && !shot.customRefs?.length) shot.customRefs = null;
-}
-
-function removeSharedRef(idx: number) {
-  const removed = sharedRefs.value[idx];
-  if (removed) revokeRefItem(removed);
-  sharedRefs.value = sharedRefs.value.filter((_, i) => i !== idx);
-}
-
-function addShot(initialPrompt = "") {
-  shots.value = [...shots.value, { id: makeId("shot"), prompt: initialPrompt, customRefs: null }];
-}
-
-function removeShot(shotId: string) {
-  const found = shots.value.find(s => s.id === shotId);
-  if (found) revokeRefList(found.customRefs);
-  shots.value = shots.value.filter(s => s.id !== shotId);
-}
-
-function moveShot(idx: number, delta: -1 | 1) {
-  const nextIdx = idx + delta;
-  if (nextIdx < 0 || nextIdx >= shots.value.length) return;
-  const list = [...shots.value];
-  [list[idx], list[nextIdx]] = [list[nextIdx]!, list[idx]!];
-  shots.value = list;
-}
-
-function clearShots() {
-  for (const shot of shots.value) revokeRefList(shot.customRefs);
-  shots.value = [];
-}
-
-function enableCustomRefs(shotId: string) {
-  const shot = shots.value.find(s => s.id === shotId);
-  if (!shot || shot.customRefs !== null) return;
-  shot.customRefs = cloneRefList(sharedRefs.value);
-}
-
-function resetShotRefs(shotId: string) {
-  const shot = shots.value.find(s => s.id === shotId);
-  if (!shot || shot.customRefs === null) return;
-  revokeRefList(shot.customRefs);
-  shot.customRefs = null;
-}
-
-function removeShotRef(shotId: string, refIdx: number) {
-  const shot = shots.value.find(s => s.id === shotId);
-  if (!shot || !shot.customRefs) return;
-  const removed = shot.customRefs[refIdx];
-  if (removed) revokeRefItem(removed);
-  shot.customRefs = shot.customRefs.filter((_, i) => i !== refIdx);
-}
-
-async function handleSubmitStoryboard() {
-  if (!canSubmit.value || !currentRoot.value) return;
-  submitting.value = true;
+  const remain = 3 - shot.refs.length;
+  if (remain <= 0) {
+    pushToast({ kind: "warn", text: "每镜最多只能绑定 3 张参考图" });
+    return;
+  }
+  uploadingAsset.value = true;
   try {
-    const fileToKey = new Map<File, string>();
-    const uploadedEntries: { key: string; file: File }[] = [];
+    const batch = files.slice(0, remain);
+    await Promise.all(batch.map(validatePipelineImageFile));
+    for (const file of batch) {
+      const uploaded = await studioApi.uploadPipelineAsset(current.id, file);
+      applyImageSourceToTarget(
+        { kind: "shotCustomRef", shotId },
+        { kind: "pipelineAsset", assetId: uploaded.assetId, filename: uploaded.filename },
+        file.name,
+      );
+    }
+    await flushSave();
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    uploadingAsset.value = false;
+  }
+}
 
-    const mapRef = (item: StoryboardRefItem) => {
-      if (item.kind === "workspace") {
-        return { kind: "workspace" as const, folder: item.folder, filename: item.filename };
-      }
-      let key = fileToKey.get(item.file);
-      if (!key) {
-        key = `u${uploadedEntries.length + 1}`;
-        fileToKey.set(item.file, key);
-        uploadedEntries.push({ key, file: item.file });
-      }
-      return { kind: "upload" as const, uploadKey: key };
-    };
+function stopPlanTimer() {
+  if (planTimer !== null) {
+    window.clearInterval(planTimer);
+    planTimer = null;
+  }
+}
 
-    const sharedPayload = sharedRefs.value.map(mapRef);
-    const shotsPayload = shots.value.map(shot => ({
-      prompt: shot.prompt.trim(),
-      ...(shot.customRefs !== null ? { references: shot.customRefs.map(mapRef) } : {}),
-    }));
+async function handleRunPlan() {
+  const current = activePipeline.value;
+  if (!current || planning.value || !current.data.script.trim()) return;
+  if (current.data.shots.length > 0) {
+    const ok = await ElMessageBox.confirm(
+      "重新 AI 拆解策划将替换当前的造型清单、固定场景清单与分镜列表，确定继续？",
+      "确认重新策划",
+      { confirmButtonText: "继续拆解", cancelButtonText: "取消", type: "warning" },
+    ).then(() => true, () => false);
+    if (!ok) return;
+  }
 
-    const uploadedReferences = await Promise.all(
-      uploadedEntries.map(async entry => ({
-        key: entry.key,
-        filename: entry.file.name,
-        contentBase64: await fileToBase64(entry.file),
-      })),
+  const controller = new AbortController();
+  planAbort.value = controller;
+  planning.value = true;
+  planError.value = "";
+  const startedAt = performance.now();
+  planElapsedMs.value = 0;
+  stopPlanTimer();
+  planTimer = window.setInterval(() => {
+    planElapsedMs.value = Math.round(performance.now() - startedAt);
+  }, 100);
+
+  try {
+    const d = current.data;
+    const style = resolveStylePreset(d.stylePresetId, d.customStyleText);
+    const targetCount = d.countMode === "auto" ? 0 : Math.min(30, Math.max(1, Math.round(d.shotCount || 6)));
+    const parentStory = d.storyId ? workspaceStories.value.find(s => s.id === d.storyId) ?? null : null;
+    const existingLooksPayload = parentStory
+      ? parentStory.data.sharedLooks.map(l => ({
+          id: l.id,
+          characterIndex: Math.max(1, d.characters.findIndex(c => c.id === l.characterId) + 1),
+          name: l.name,
+          outfitDescription: l.outfitDescription,
+          ready: Boolean(l.image),
+        }))
+      : [];
+    const existingScenesPayload = parentStory
+      ? parentStory.data.sharedScenes.map(s => ({
+          id: s.id,
+          name: s.name,
+          description: s.description,
+          ready: Boolean(s.image),
+        }))
+      : [];
+    const storyContext = parentStory
+      ? [
+          parentStory.data.background.trim() ? `世界观：${parentStory.data.background.trim()}` : "",
+          parentStory.data.outline.trim() ? `全剧大纲：${parentStory.data.outline.trim()}` : "",
+        ].filter(Boolean).join("\n")
+      : "";
+
+    const plan = await studioApi.planPipeline(
+      {
+        script: d.script.trim(),
+        count: targetCount,
+        aspectRatio: d.aspectRatio,
+        styleLabel: style.label,
+        stylePrompt: style.imagePrompt,
+        characters: d.characters.map(c => ({ name: c.name, description: c.description })),
+        ...(existingLooksPayload.length ? { existingLooks: existingLooksPayload } : {}),
+        ...(existingScenesPayload.length ? { existingScenes: existingScenesPayload } : {}),
+        ...(storyContext ? { storyContext } : {}),
+        systemPrompt: planSystemPrompt.value.trim() || bootstrap.value?.defaultPipelinePlanSystemPrompt || undefined,
+      },
+      controller.signal,
     );
+    if (controller.signal.aborted) return;
 
-    const style = resolvedStyle.value;
-    const created = await enqueueBatch({
-      mode: "storyboard",
-      resourceId: scan.value?.id,
-      root: currentRoot.value,
-      parentFolder: parentFolder.value,
-      subfolderName: subfolderName.value.trim(),
-      sharedReferences: sharedPayload,
-      shots: shotsPayload,
-      uploadedReferences,
-      ...(style.imagePrompt ? { stylePreset: { id: style.id, label: style.label, prompt: style.imagePrompt } } : {}),
-      negative: negative.value,
-      width: width.value,
-      height: height.value,
-      seed: seedCheck.value.value,
-      approvalPolicy: approvalPolicy.value,
-      params: params.value,
+    const elapsed = Math.round(performance.now() - startedAt);
+    lastPlanDurationMs.value = elapsed;
+    let reusedCount = 0;
+
+    mutatePipeline(draft => {
+      if (!draft.characters.length) {
+        draft.characters.push({
+          id: makePipelineId("char"),
+          name: "主角",
+          description: "",
+          baseImage: null,
+        });
+      }
+      const lookIdByKey = new Map<string, string>();
+      const newLooks: PipelineCharacterLook[] = plan.looks.map(item => {
+        const id = makePipelineId("look");
+        lookIdByKey.set(item.key, id);
+        const reused = item.reuseExistingId
+          ? parentStory?.data.sharedLooks.find(s => s.id === item.reuseExistingId) ?? null
+          : null;
+        const char = reused
+          ? (draft.characters.find(c => c.id === reused.characterId) ?? draft.characters[item.characterIndex - 1] ?? draft.characters[0]!)
+          : (draft.characters[item.characterIndex - 1] ?? draft.characters[0]!);
+        const reusedImg = reused?.image ?? null;
+        if (reused && reusedImg) reusedCount++;
+        return {
+          id,
+          characterId: char.id,
+          sharedAssetId: reused?.id ?? null,
+          name: reused?.name || item.name,
+          outfitDescription: reused?.outfitDescription || item.outfitDescription,
+          useBaseDirectly: reused ? false : item.useBaseDirectly,
+          prompt: reused?.prompt || item.prompt,
+          outfitRefImage: null,
+          overrideImage: reusedImg && reusedImg.kind !== "workspace" ? clonePlain(reusedImg) : null,
+          outputFolder: reusedImg?.kind === "workspace" ? reusedImg.folder : null,
+          outputFile: reusedImg?.kind === "workspace" ? reusedImg.filename : null,
+          batchId: null,
+          jobId: null,
+          seed: null,
+          imageVersion: reused?.updatedAt ?? null,
+          status: reusedImg ? "ready" : (item.useBaseDirectly && char.baseImage ? "ready" : "idle"),
+          error: null,
+        };
+      });
+
+      const sceneIdByKey = new Map<string, string>();
+      const newScenes: PipelineScene[] = plan.scenes.map(item => {
+        const id = makePipelineId("scene");
+        sceneIdByKey.set(item.key, id);
+        const reused = item.reuseExistingId
+          ? parentStory?.data.sharedScenes.find(s => s.id === item.reuseExistingId) ?? null
+          : null;
+        const reusedImg = reused?.image ?? null;
+        if (reused && reusedImg) reusedCount++;
+        return {
+          id,
+          sharedAssetId: reused?.id ?? null,
+          name: reused?.name || item.name,
+          description: reused?.description || item.description,
+          mode: reused?.mode || "krea",
+          prompt: reused?.prompt || item.prompt,
+          sourceImage: null,
+          overrideImage: reusedImg && reusedImg.kind !== "workspace" ? clonePlain(reusedImg) : null,
+          outputFolder: reusedImg?.kind === "workspace" ? reusedImg.folder : null,
+          outputFile: reusedImg?.kind === "workspace" ? reusedImg.filename : null,
+          batchId: null,
+          jobId: null,
+          seed: null,
+          imageVersion: reused?.updatedAt ?? null,
+          status: reusedImg ? "ready" : "idle",
+          error: null,
+        };
+      });
+
+      const newShots: PipelineShot[] = plan.shots.map(item => {
+        const refs: PipelineShot["refs"] = [];
+        for (const k of item.lookKeys) {
+          const lookId = lookIdByKey.get(k);
+          if (lookId && refs.length < 3) refs.push({ kind: "look", lookId });
+        }
+        if (item.sceneKey) {
+          const sceneId = sceneIdByKey.get(item.sceneKey);
+          if (sceneId && refs.length < 3) refs.push({ kind: "scene", sceneId });
+        }
+        return {
+          id: makePipelineId("shot"),
+          name: item.name,
+          prompt: item.prompt,
+          videoMotion: item.videoMotion,
+          durationSec: item.durationSec,
+          refs,
+          outputFolder: null,
+          outputFile: null,
+          batchId: null,
+          jobId: null,
+          seed: null,
+          status: "idle",
+          error: null,
+          h3Prompt: "",
+          h3PromptDurationMs: null,
+          videoBatchId: null,
+          videoJobId: null,
+          videoOutputFile: null,
+          selectedForVideo: true,
+        };
+      });
+
+      draft.looks = newLooks;
+      draft.scenes = newScenes;
+      draft.shots = newShots;
+      draft.mergedH3Prompt = "";
+      if (plan.title && current.title.startsWith("新视频项目")) {
+        current.title = plan.title;
+      }
+      if (!draft.outputFolder && plan.title && draft.subfolderName === "视频流水线_{时间}") {
+        const safeTitle = plan.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "").trim();
+        if (safeTitle) draft.subfolderName = `${safeTitle}_{时间}`;
+      }
     });
-    activeBatchId.value = created.id;
+
+    await flushSave();
+    const genLookCount = plan.looks.filter(l => !l.useBaseDirectly && !l.reuseExistingId).length;
+    const newSceneCount = plan.scenes.filter(s => !s.reuseExistingId).length;
     pushToast({
       kind: "success",
-      text: `已将 ${shotsPayload.length} 个分镜加入执行队列`,
+      text: reusedCount > 0
+        ? `AI 策划完成：自动复用故事资产 ${reusedCount} 项，新规划 ${genLookCount} 套定妆、${newSceneCount} 处场景、${plan.shots.length} 镜分镜（耗时 ${formatDuration(elapsed)}）`
+        : `AI 策划完成：${genLookCount} 套定妆照、${plan.scenes.length} 处固定场景、${plan.shots.length} 镜分镜（耗时 ${formatDuration(elapsed)}）`,
+    });
+  } catch (error) {
+    lastPlanDurationMs.value = Math.round(performance.now() - startedAt);
+    if (!controller.signal.aborted) {
+      planError.value = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    stopPlanTimer();
+    if (planAbort.value === controller) planAbort.value = undefined;
+    planning.value = false;
+  }
+}
+
+function stopPlan() {
+  planAbort.value?.abort();
+}
+
+async function handleSubmitAssets(opts: { onlyLooks?: boolean; onlyScenes?: boolean } = {}) {
+  const current = activePipeline.value;
+  if (!current || submittingAssets.value) return;
+  submittingAssets.value = true;
+  try {
+    await flushSave();
+    const lookIds = opts.onlyLooks ? current.data.looks.filter(l => !l.useBaseDirectly && !isLookEffectiveReady(current.data, l)).map(l => l.id) : undefined;
+    const sceneIds = opts.onlyScenes ? current.data.scenes.filter(s => s.mode !== "direct" && !isSceneEffectiveReady(s)).map(s => s.id) : undefined;
+    const res = await studioApi.submitPipelineAssets({
+      pipelineId: current.id,
+      ...(lookIds?.length ? { lookIds } : {}),
+      ...(sceneIds?.length ? { sceneIds } : {}),
+    });
+    if (res.pipeline) upsertPipeline(res.pipeline);
+    await refreshBatches();
+    pushToast({
+      kind: res.batches.length ? "success" : "info",
+      text: res.batches.length ? `已提交 ${res.batches.length} 个资产生成批次到队列` : "所有定妆与场景均已就绪",
     });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
-    submitting.value = false;
+    submittingAssets.value = false;
+  }
+}
+
+async function handleGenerateSingleLook(lookId: string) {
+  const current = activePipeline.value;
+  if (!current || submittingAssets.value) return;
+  submittingAssets.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.submitPipelineAssets({ pipelineId: current.id, lookIds: [lookId], force: true });
+    if (res.pipeline) upsertPipeline(res.pipeline);
+    await refreshBatches();
+    pushToast({ kind: "success", text: "已提交该人物定妆照生成任务" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingAssets.value = false;
+  }
+}
+
+async function handleGenerateSingleScene(sceneId: string) {
+  const current = activePipeline.value;
+  if (!current || submittingAssets.value) return;
+  submittingAssets.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.submitPipelineAssets({ pipelineId: current.id, sceneIds: [sceneId], force: true });
+    if (res.pipeline) upsertPipeline(res.pipeline);
+    await refreshBatches();
+    pushToast({ kind: "success", text: "已提交该固定场景生成任务" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingAssets.value = false;
+  }
+}
+
+async function handleSubmitShots(opts: { shotIds?: string[]; force?: boolean; rerollSeed?: boolean } = {}) {
+  const current = activePipeline.value;
+  if (!current || submittingShots.value) return;
+  submittingShots.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.submitPipelineShots({
+      pipelineId: current.id,
+      shotIds: opts.shotIds,
+      force: opts.force,
+      rerollSeed: opts.rerollSeed,
+    });
+    if (res.pipeline) upsertPipeline(res.pipeline);
+    await refreshBatches();
+    pushToast({
+      kind: res.batch ? "success" : "info",
+      text: res.batch ? `已提交 ${res.batch.items.length} 个分镜到渲染队列` : "全部分镜已生成完成",
+    });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingShots.value = false;
+  }
+}
+
+function stopVideoPromptTimer() {
+  if (videoPromptTimer !== null) {
+    window.clearInterval(videoPromptTimer);
+    videoPromptTimer = null;
+  }
+}
+
+async function runGenerateVideoPrompts(payload: { mode: "perShot" | "merged"; shotIds?: string[]; overwrite: boolean }) {
+  const current = activePipeline.value;
+  if (!current || generatingVideoPrompts.value) return;
+  await flushSave();
+  const controller = new AbortController();
+  videoPromptAbort.value = controller;
+  generatingVideoPrompts.value = true;
+  videoPromptError.value = "";
+  const startedAt = performance.now();
+  videoPromptElapsedMs.value = 0;
+  stopVideoPromptTimer();
+  videoPromptTimer = window.setInterval(() => {
+    videoPromptElapsedMs.value = Math.round(performance.now() - startedAt);
+  }, 150);
+
+  try {
+    const res = await studioApi.generatePipelineVideoPrompts(
+      {
+        pipelineId: current.id,
+        mode: payload.mode,
+        shotIds: payload.shotIds,
+        overwrite: payload.overwrite,
+        h3SingleSystemPrompt: h3SingleSysPrompt.value.trim() || undefined,
+        h3MultiSystemPrompt: h3MultiSysPrompt.value.trim() || undefined,
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return;
+    upsertPipeline(res.pipeline);
+    localPipeline.value = clonePlain(res.pipeline);
+    dirty = false;
+    pushToast({ kind: "success", text: `H3 视频提示词生成完成（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）` });
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      videoPromptError.value = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    stopVideoPromptTimer();
+    if (videoPromptAbort.value === controller) videoPromptAbort.value = undefined;
+    generatingVideoPrompts.value = false;
+  }
+}
+
+async function handleGenerateVideoPrompts(opts: { mode: "perShot" | "merged"; overwrite: boolean }) {
+  await runGenerateVideoPrompts(opts);
+}
+
+async function handleGenerateSingleShotVideoPrompt(shotId: string) {
+  await runGenerateVideoPrompts({ mode: "perShot", shotIds: [shotId], overwrite: true });
+}
+
+function stopGenerateVideoPrompts() {
+  videoPromptAbort.value?.abort();
+}
+
+async function handleSubmitVideo(opts: { shotIds?: string[] } = {}) {
+  const current = activePipeline.value;
+  if (!current || submittingVideo.value) return;
+  submittingVideo.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.submitPipelineVideo({
+      pipelineId: current.id,
+      mode: current.data.videoMode,
+      shotIds: opts.shotIds,
+    });
+    if (res.pipeline) upsertPipeline(res.pipeline);
+    await refreshBatches();
+    pushToast({ kind: "success", text: `已将 ${res.batch.items.length} 条 H3 视频任务加入队列` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingVideo.value = false;
+  }
+}
+
+async function handleSubmitSingleShotVideo(shotId: string) {
+  await handleSubmitVideo({ shotIds: [shotId] });
+}
+
+function stopConcatTimer() {
+  if (concatTimer !== null) {
+    window.clearInterval(concatTimer);
+    concatTimer = null;
+  }
+}
+
+async function handleManualConcat(payload: { folder: string; filenames: string[] }) {
+  const current = activePipeline.value;
+  if (!current || concatting.value || payload.filenames.length < 2) return;
+  const controller = new AbortController();
+  concatAbort.value = controller;
+  concatting.value = true;
+  const startedAt = performance.now();
+  concatElapsedMs.value = 0;
+  stopConcatTimer();
+  concatTimer = window.setInterval(() => {
+    concatElapsedMs.value = Math.round(performance.now() - startedAt);
+  }, 150);
+
+  try {
+    const res = await studioApi.concatVideos(
+      {
+        root: current.workspaceRoot,
+        folder: payload.folder,
+        filenames: payload.filenames,
+        pipelineId: current.id,
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return;
+    await refreshBatches();
+    await refreshPipelines(current.workspaceRoot);
+    pushToast({
+      kind: "success",
+      text: `已拼接 ${res.stitched.clipCount} 条视频为 ${res.stitched.filename}（耗时 ${formatDuration(res.stitched.durationMs)}）`,
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+    }
+  } finally {
+    stopConcatTimer();
+    if (concatAbort.value === controller) concatAbort.value = undefined;
+    concatting.value = false;
+  }
+}
+
+function stopConcat() {
+  concatAbort.value?.abort();
+}
+
+async function handleStartAutoRun() {
+  const current = activePipeline.value;
+  if (!current || startingAutoRun.value) return;
+  startingAutoRun.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.controlPipelineAutoRun({
+      pipelineId: current.id,
+      action: "start",
+      h3SingleSystemPrompt: h3SingleSysPrompt.value.trim() || undefined,
+      h3MultiSystemPrompt: h3MultiSysPrompt.value.trim() || undefined,
+    });
+    upsertPipeline(res.pipeline);
+    pushToast({ kind: "success", text: "已开启全自动视频流水线，将依次跑完未完成阶段" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    startingAutoRun.value = false;
+  }
+}
+
+async function handleStopAutoRun() {
+  const current = activePipeline.value;
+  if (!current) return;
+  try {
+    const res = await studioApi.controlPipelineAutoRun({
+      pipelineId: current.id,
+      action: "stop",
+    });
+    upsertPipeline(res.pipeline);
+    pushToast({ kind: "info", text: "已停止后续阶段自动续跑" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -1413,7 +2332,7 @@ async function handleSaveAiConfig() {
     applyAiProfile(profile);
     aiForm.apiKey = "";
     aiModalOpen.value = false;
-    pushToast({ kind: "success", text: "提示词生成器 API 与模型配置已保存" });
+    pushToast({ kind: "success", text: "AI 模型配置已保存" });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
@@ -1458,385 +2377,350 @@ async function handleFetchModels() {
 }
 
 onBeforeUnmount(() => {
-  stopPromptTimer();
-  promptAbort.value?.abort();
-  revokeRefList(sharedRefs.value);
-  for (const shot of shots.value) revokeRefList(shot.customRefs);
+  stopPlanTimer();
+  stopExpandTimer();
+  stopVideoPromptTimer();
+  stopConcatTimer();
+  stopStoryConcatTimer();
+  planAbort.value?.abort();
+  expandAbort.value?.abort();
+  videoPromptAbort.value?.abort();
+  concatAbort.value?.abort();
+  storyConcatAbort.value?.abort();
+  if (saveDebounceTimer !== null) window.clearTimeout(saveDebounceTimer);
+  if (storySaveDebounceTimer !== null) window.clearTimeout(storySaveDebounceTimer);
 });
 </script>
 
 <style lang="scss" scoped>
-.storyboardTopbar {
-  justify-content: space-between;
-
-  .topbarTitle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .topbarRight {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-
-    .aiDot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      flex-shrink: 0;
-
-      &.ready { background: var(--studioAccent); }
-      &.missing { background: var(--studioWarn); }
-    }
-
-    .aiModelLabel {
-      max-width: 190px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-size: 12px;
-    }
-  }
-}
-
-.storyboardScroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-
-  .storySection {
+.pipelineRoot {
+  .pipelineMainPane {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .pipelineTopbar {
+    justify-content: space-between;
     gap: 10px;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
 
-    &.dropActive {
-      border-color: var(--studioAccent);
-      background: var(--studioAccentSoft);
-    }
-
-    .sectionHead {
+    .projectBar {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       flex-wrap: wrap;
-      gap: 8px;
-
-      .sectionTitleGroup {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .sectionActions {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
-
-        .countInput {
-          width: 68px;
-          height: 28px;
-        }
-      }
-    }
-
-    .scriptTextarea {
-      min-height: 112px;
-      line-height: 1.7;
-    }
-
-    .stylePresetRow {
-      display: flex;
-      flex-direction: column;
       gap: 6px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--studioBorder);
-      background: var(--studioBgElevated);
+      min-width: 0;
 
-      .stylePresetHead {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 6px;
-
-        .fieldLabelText {
-          font-size: 12.5px;
-          font-weight: 600;
-        }
+      .modeSwitch {
+        flex-shrink: 0;
       }
 
-      .stylePresetChips {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
+      .storyCrumb {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
-      .customStyleInput {
-        margin-top: 2px;
+      .projectSelect {
+        height: 29px;
+        max-width: 260px;
+        min-width: 150px;
+        font-weight: 600;
+      }
+
+      .saveBadge {
+        font-size: 11.5px;
+        margin-left: 4px;
       }
     }
 
-    .sysPromptBox {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 10px;
-      border-radius: 8px;
-      border: 1px solid var(--studioBorder);
-      background: var(--studioBgElevated);
-
-      .sysPromptHeader {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 8px;
-
-        .sysPromptTitle {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
-
-        .sysPromptBtns {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 6px;
-
-          .sysRecipeSelect {
-            width: 190px;
-            height: 28px;
-          }
-        }
-      }
-    }
-
-    .scriptFooter {
+    .topbarRight {
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      gap: 8px;
       flex-wrap: wrap;
-      gap: 10px;
 
-      .scriptBtns {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-left: auto;
+      .aiDot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+
+        &.ready { background: var(--studioAccent); }
+        &.missing { background: var(--studioWarn); }
+      }
+
+      .aiModelLabel {
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
       }
     }
+  }
 
-    .emptyRefHint,
-    .emptyShotHint {
-      padding: 14px;
-      border: 1px dashed var(--studioBorderStrong);
-      border-radius: 8px;
-      text-align: center;
-    }
+  .stepperBar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--studioBgSurface);
+    border-bottom: 1px solid var(--studioBorder);
+    flex-shrink: 0;
 
-    .refSlotRow {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-      gap: 10px;
-
-      .refSlotCard {
-        display: flex;
-        gap: 10px;
-        padding: 8px;
-        border: 1px solid var(--studioBorder);
-        border-radius: 9px;
-        background: var(--studioBgElevated);
-        min-width: 0;
-        transition: border-color 0.15s ease, background-color 0.15s ease;
-
-        &.slotDropActive {
-          border-color: var(--studioAccent);
-          background: var(--studioAccentSoft);
-        }
-
-        .refThumb {
-          width: 64px;
-          height: 64px;
-          border-radius: 7px;
-          object-fit: cover;
-          background: var(--studioBgImage);
-          flex-shrink: 0;
-        }
-
-        .refSlotInfo {
-          flex: 1;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-
-          .refSlotHead {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-          }
-
-          .refName {
-            font-size: 11.5px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-          }
-
-          .refSlotOps {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            margin-top: auto;
-          }
-        }
-      }
-    }
-
-    .shotList {
+    .stepPill {
+      position: relative;
       display: flex;
-      flex-direction: column;
+      align-items: center;
       gap: 10px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--studioBorder);
+      background: var(--studioBgElevated);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
 
-      .shotCard {
-        padding: 12px;
-        border: 1px solid var(--studioBorder);
-        border-radius: 10px;
-        background: var(--studioBgElevated);
+      &:hover {
+        border-color: var(--studioBorderStrong);
+      }
+
+      &.active {
+        border-color: var(--studioAccent);
+        background: var(--studioAccentSoft);
+
+        .stepNum {
+          background: var(--studioAccent);
+          color: var(--studioAccentInk);
+        }
+      }
+
+      &.done:not(.active) .stepNum {
+        background: var(--studioAccentSoft);
+        color: var(--studioAccent);
+      }
+
+      .stepNum {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        background: var(--studioBgHover);
+        color: var(--studioTextSecondary);
+        display: grid;
+        place-items: center;
+        font-size: 11.5px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .stepText {
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        transition: border-color 0.15s ease, background-color 0.15s ease;
+        min-width: 0;
+        flex: 1;
 
-        &.shotDropActive {
-          border-color: var(--studioAccent);
-          background: var(--studioAccentSoft);
+        strong {
+          font-size: 13px;
+          line-height: 1.25;
         }
 
-        .shotHead {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 8px;
-
-          .shotHeadLeft,
-          .shotHeadOps {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-          }
+        .stepSub {
+          font-size: 11px;
+          color: var(--studioTextMuted);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
+      }
 
-        .shotPromptInput {
-          line-height: 1.65;
-        }
+      .stepDoneIcon {
+        color: var(--studioAccent);
+        flex-shrink: 0;
+      }
 
-        .shotCustomRefBar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 8px;
-          padding-top: 4px;
-
-          .shotRefChips {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-
-            .miniRefChip {
-              display: inline-flex;
-              align-items: center;
-              gap: 6px;
-              padding: 3px 6px 3px 3px;
-              border: 1px solid var(--studioBorder);
-              border-radius: 7px;
-              background: var(--studioBgSurface);
-              max-width: 240px;
-
-              img {
-                width: 26px;
-                height: 26px;
-                border-radius: 4px;
-                object-fit: cover;
-                flex-shrink: 0;
-              }
-
-              .miniRefName {
-                font-size: 11.5px;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-              }
-
-              .miniRefRemove {
-                border: 0;
-                background: transparent;
-                padding: 2px;
-                display: grid;
-                place-items: center;
-                cursor: pointer;
-                color: var(--studioTextMuted);
-
-                &:hover { color: var(--studioDanger); }
-              }
-            }
-          }
-
-          .shotRefBtns {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-          }
-        }
+      .stepPulseDot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--studioInfo);
+        box-shadow: 0 0 8px var(--studioInfo);
+        flex-shrink: 0;
       }
     }
   }
-}
 
-.pathPreview {
-  overflow-wrap: anywhere;
-  font-size: 12px;
-}
-
-.footerSummary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12.5px;
-}
-
-.submitBtn {
-  width: 100%;
-}
-
-.aiConfigModal {
-  width: min(560px, 94vw);
-
-  .aiConfigBody {
+  .autoRunBanner {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--studioBorder);
+    font-size: 12.5px;
+    flex-shrink: 0;
 
-    .tempRange {
-      accent-color: var(--studioAccent);
+    &.info {
+      background: var(--studioInfoSoft);
+      border-bottom-color: rgba(2, 132, 199, 0.25);
+    }
+
+    &.success {
+      background: var(--studioAccentSoft);
+      border-bottom-color: var(--studioAccentRing);
+    }
+
+    &.warn {
+      background: var(--studioWarnSoft);
+      border-bottom-color: rgba(217, 119, 6, 0.3);
+    }
+
+    &.danger {
+      background: var(--studioDangerSoft);
+      border-bottom-color: rgba(220, 38, 38, 0.3);
+    }
+
+    .bannerLeft {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      .bannerDot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--studioInfo);
+        box-shadow: 0 0 8px var(--studioInfo);
+      }
+
+      .bannerMsg {
+        color: var(--studioTextSecondary);
+      }
+    }
+
+    .bannerRight {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
     }
   }
+
+  .pipelineScroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px;
+  }
+
+  .pipelineFooterBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--studioBgSurface);
+    border-top: 1px solid var(--studioBorder);
+    flex-shrink: 0;
+
+    .footerLeft {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      .footerSummaryText {
+        font-size: 12.5px;
+        color: var(--studioTextSecondary);
+      }
+    }
+
+    .footerRight {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-left: auto;
+    }
+  }
+
+  .emptyPipelineStage {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 28px;
+
+    .emptyHero {
+      max-width: 560px;
+      padding: 32px 28px;
+      border-radius: 14px;
+      border: 1px solid var(--studioBorder);
+      background: var(--studioBgSurface);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+      box-shadow: var(--studioShadowSm);
+
+      .heroIcon {
+        width: 54px;
+        height: 54px;
+        border-radius: 14px;
+        background: var(--studioAccentSoft);
+        color: var(--studioAccent);
+        display: grid;
+        place-items: center;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+
+      p {
+        margin: 0;
+        line-height: 1.65;
+      }
+
+      .heroActions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+        margin-top: 6px;
+      }
+    }
+  }
+
+  .aiConfigModal {
+    width: min(520px, 94vw);
+
+    .aiConfigBody {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+
+      .tempRange {
+        width: 100%;
+        accent-color: var(--studioAccent);
+      }
+    }
+  }
+
+  .spin {
+    animation: pipelineSpin 1s linear infinite;
+  }
+}
+
+@keyframes pipelineSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

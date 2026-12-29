@@ -58,6 +58,9 @@
         <span v-if="selectedBatch.config.stylePreset?.label" class="studioTag info">
           风格：{{ selectedBatch.config.stylePreset.label }}
         </span>
+        <span v-if="selectedBatch.config.aiReview?.enabled" class="studioTag info">
+          AI 自动质检（最多重绘 {{ selectedBatch.config.aiReview.maxRetries }} 次）
+        </span>
         <span v-if="savedVideoCount > 0" class="studioTag accent num">
           H3 视频 {{ savedVideoCount }} 条
         </span>
@@ -123,6 +126,9 @@
             <div v-else class="resultPlaceholder">
               <span class="studioTag" :class="jobStatusTagClass(job.status)">{{ jobStatusLabel(job.status) }}</span>
               <span v-if="jobDurationText(job)" class="mutedText mono num">{{ jobDurationText(job) }}</span>
+              <span v-if="job.aiReview && isJobRunning(job)" class="mutedText aiReviewLiveHint">
+                {{ aiReviewLiveText(job) }}
+              </span>
               <span v-if="job.error" class="errorText resultErr">{{ job.error }}</span>
             </div>
 
@@ -219,6 +225,45 @@
             <span class="mutedText mono shotSeedLine">
               {{ job.width }}×{{ job.height }}<template v-if="jobDurationText(job)"> · 耗时 {{ jobDurationText(job) }}</template><template v-if="job.seed !== null"> · seed {{ job.seed }}</template>
             </span>
+            <div v-if="job.aiReview && !isJobRunning(job)" class="aiReviewBox">
+              <button
+                type="button"
+                class="aiReviewSummaryBtn"
+                :title="job.aiReview.error || job.aiReview.reason || '查看 AI 质检明细'"
+                @click="toggleReviewExpanded(job.id)"
+              >
+                <span class="studioTag" :class="aiReviewTagClass(job.aiReview)">
+                  {{ aiReviewBadgeText(job.aiReview) }}
+                </span>
+                <span class="mutedText aiReviewReasonText">
+                  {{ job.aiReview.error || job.aiReview.reason || "点击查看详情" }}
+                </span>
+              </button>
+              <div v-if="expandedReviewIds.has(job.id)" class="aiReviewDetail">
+                <div v-if="job.aiReview.error" class="errorText aiReviewDetailErr">
+                  质检异常：{{ job.aiReview.error }}
+                </div>
+                <div v-for="step in job.aiReview.history" :key="step.attempt" class="aiReviewStep">
+                  <div class="aiReviewStepHead">
+                    <span class="studioTag" :class="step.passed ? 'accent' : 'warn'">
+                      第 {{ step.attempt }} 轮 · {{ step.passed ? "通过" : "未通过" }}
+                    </span>
+                    <span v-if="step.seed !== null && step.seed !== undefined" class="mutedText mono">
+                      seed {{ step.seed }}
+                    </span>
+                  </div>
+                  <div class="aiReviewStepText">{{ step.reason }}</div>
+                  <div v-if="step.summary" class="mutedText aiReviewStepSummary">调词：{{ step.summary }}</div>
+                </div>
+                <div
+                  v-if="job.aiReview.originalPrompt && job.aiReview.originalPrompt !== job.prompt"
+                  class="aiReviewOriginPrompt"
+                >
+                  <span class="mutedText">原始提示词：</span>
+                  <span>{{ job.aiReview.originalPrompt }}</span>
+                </div>
+              </div>
+            </div>
             <span
               v-if="latestVideoForJob(job) && jobDurationText(latestVideoForJob(job)!.job)"
               class="mutedText mono shotSeedLine"
@@ -299,9 +344,6 @@
             <button type="button" class="studioBtn btnSm" :disabled="!selectedJobIds.size" @click="clearSavedSelection">
               清空
             </button>
-            <button type="button" class="studioBtn btnSm" @click="showH3SysPrompt = !showH3SysPrompt">
-              {{ showH3SysPrompt ? "收起 H3 规则" : "H3 提示词规则" }}
-            </button>
           </div>
         </div>
 
@@ -333,34 +375,26 @@
           />
         </div>
 
-        <div v-if="showH3SysPrompt" class="h3SysBox">
-          <div class="h3SysHead">
-            <span class="mutedText">
-              {{ videoGenMode === "merged"
-                ? "多镜合集 H3 规则：上传全部选中的分镜图（<Picture 1>…<Picture N>），在单条 6 段提示词中用 [Shot 1] (00:00.000 - 00:xx.xxx) 串联切镜"
-                : "单镜 H3 规则：6 段结构（subject_definitions / summary / retention_analysis / detailed_description / overall_soundscape / non_diegetic_music）" }}
-            </span>
-            <div class="h3SysBtns">
-              <button type="button" class="studioBtn btnSm btnGhost" @click="resetH3SysPrompt">恢复默认</button>
-              <button type="button" class="studioBtn btnSm" @click="saveH3SysPromptRecipe">
-                <icon-device-floppy :size="12" />
-                存为配方
-              </button>
-            </div>
-          </div>
-          <textarea
-            v-if="videoGenMode === 'merged'"
-            v-model="h3MultiSysPrompt"
-            class="studioTextarea"
-            rows="7"
-          />
-          <textarea
-            v-else
-            v-model="h3SingleSysPrompt"
-            class="studioTextarea"
-            rows="7"
-          />
-        </div>
+        <promptInstructionBar
+          v-show="videoGenMode === 'merged'"
+          v-model="h3MultiSysPrompt"
+          scope="h3_multi_system"
+          title="H3 多镜视频规则"
+          subtitle="上传选中的分镜图（<Picture 1>…<Picture N>），以 6 段结构串联多镜头时间轴"
+          :defaultPrompt="bootstrap?.defaultH3MultiShotSystemPrompt || ''"
+          defaultBaseName="H3 多镜规则"
+          :disabled="generatingH3Prompts"
+        />
+        <promptInstructionBar
+          v-show="videoGenMode === 'perShot'"
+          v-model="h3SingleSysPrompt"
+          scope="h3_single_system"
+          title="H3 单镜视频规则"
+          subtitle="单镜 6 段结构（主体、摘要、保持、细节、环境音、配乐）"
+          :defaultPrompt="bootstrap?.defaultH3SystemPrompt || ''"
+          defaultBaseName="H3 单镜规则"
+          :disabled="generatingH3Prompts"
+        />
 
         <template v-if="videoGenMode === 'merged'">
           <div v-if="selectedSavedJobs.length > 0" class="mergedRefMap">
@@ -970,7 +1004,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { ElMessageBox } from "element-plus";
 import {
   IconCheck,
-  IconDeviceFloppy,
   IconDice,
   IconEdit,
   IconEye,
@@ -986,11 +1019,20 @@ import {
 import { mediaBatchAssetUrl, mediaFileUrl, studioApi } from "../api";
 import { formatDuration, formatTime } from "../naming";
 import { resolveStylePreset, storyboardStylePresets } from "../stylePresets";
-import type { ApprovalPolicy, BatchJob, BatchRecord, LightboxItem, StitchedVideoRecord, WorkflowSchema } from "../types";
+import type {
+  ApprovalPolicy,
+  BatchJob,
+  BatchRecord,
+  JobAiReviewResult,
+  LightboxItem,
+  StitchedVideoRecord,
+  WorkflowSchema,
+} from "../types";
 import { useStudio } from "../useStudio";
 import cachedImage from "./cachedImage.vue";
 import h3ModelStatus from "./h3ModelStatus.vue";
 import paramsForm from "./paramsForm.vue";
+import promptInstructionBar from "./promptInstructionBar.vue";
 import videoResult, { type VideoPlayable } from "./videoResult.vue";
 
 const props = withDefaults(defineProps<{
@@ -1012,7 +1054,6 @@ const {
   currentRoot,
   batches,
   refreshBatches,
-  setRecipes,
   enqueueBatch,
   controlBatch,
   openReview,
@@ -1070,11 +1111,11 @@ const videoStyleLocked = ref(false);
 const selectedJobIds = ref<Set<string>>(new Set());
 const followAllSaved = ref(true);
 const expandedPromptIds = ref<Set<string>>(new Set());
+const expandedReviewIds = ref<Set<string>>(new Set());
 const h3Prompts = reactive<Record<string, string>>({});
 const h3PromptDurations = reactive<Record<string, number>>({});
 const mergedH3PromptsByBatch = reactive<Record<string, string>>({});
 const mergedH3PromptDurationsByBatch = reactive<Record<string, number>>({});
-const showH3SysPrompt = ref(false);
 const h3SingleSysPrompt = ref("");
 const h3MultiSysPrompt = ref("");
 const generatingH3Prompts = ref(false);
@@ -1127,7 +1168,7 @@ const storyboardTotalDurationMs = computed(() =>
 );
 
 function isJobRunning(job: BatchJob): boolean {
-  return ["running", "uploading", "queued_comfy", "downloading"].includes(job.status);
+  return ["running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(job.status);
 }
 
 function jobDurationText(job: BatchJob): string {
@@ -1182,16 +1223,6 @@ onBeforeUnmount(() => {
 
 watch(h3Schema, s => {
   if (s && !Object.keys(h3Params.value).length) h3Params.value = defaultH3Params(s);
-}, { immediate: true });
-
-watch(bootstrap, data => {
-  if (!data) return;
-  if (!h3SingleSysPrompt.value && data.defaultH3SystemPrompt) {
-    h3SingleSysPrompt.value = data.defaultH3SystemPrompt;
-  }
-  if (!h3MultiSysPrompt.value && data.defaultH3MultiShotSystemPrompt) {
-    h3MultiSysPrompt.value = data.defaultH3MultiShotSystemPrompt;
-  }
 }, { immediate: true });
 
 function syncDefaultVideoStyle(batch: BatchRecord | null) {
@@ -1799,40 +1830,50 @@ function toggleShotPromptExpanded(jobId: string) {
   expandedPromptIds.value = next;
 }
 
+function toggleReviewExpanded(jobId: string) {
+  const next = new Set(expandedReviewIds.value);
+  if (next.has(jobId)) next.delete(jobId);
+  else next.add(jobId);
+  expandedReviewIds.value = next;
+}
+
+function aiReviewLiveText(job: BatchJob): string {
+  const review = job.aiReview;
+  if (!review) return "";
+  if (job.status === "reviewing") {
+    return `AI 正在检查第 ${review.attempts} 轮出图是否符合预期…`;
+  }
+  if (review.status === "retrying") {
+    const detail = review.summary || review.reason;
+    return `第 ${review.retries}/${review.maxRetries} 次调词重绘${detail ? `：${detail}` : ""}`;
+  }
+  return "";
+}
+
+function aiReviewBadgeText(review: JobAiReviewResult): string {
+  if (review.status === "passed") {
+    return review.retries > 0 ? `AI 重绘 ${review.retries} 次通过` : "AI 质检通过";
+  }
+  if (review.status === "exhausted") {
+    return `AI 重绘 ${review.retries} 次未达标`;
+  }
+  if (review.status === "error") {
+    return "AI 质检异常";
+  }
+  if (review.status === "retrying") {
+    return `AI 重绘中断 (${review.retries}/${review.maxRetries})`;
+  }
+  return "AI 质检中";
+}
+
+function aiReviewTagClass(review: JobAiReviewResult): string {
+  if (review.status === "passed") return "accent";
+  if (review.status === "reviewing") return "info";
+  return "warn";
+}
+
 function setH3Prompt(jobId: string, val: string) {
   h3Prompts[jobId] = val;
-}
-
-function resetH3SysPrompt() {
-  if (videoGenMode.value === "merged") {
-    h3MultiSysPrompt.value = bootstrap.value?.defaultH3MultiShotSystemPrompt || "";
-  } else {
-    h3SingleSysPrompt.value = bootstrap.value?.defaultH3SystemPrompt || "";
-  }
-}
-
-async function saveH3SysPromptRecipe() {
-  const content = videoGenMode.value === "merged" ? h3MultiSysPrompt.value : h3SingleSysPrompt.value;
-  if (!content.trim()) return;
-  const res = await ElMessageBox.prompt("输入 H3 视频系统提示词配方名称：", "保存配方", {
-    inputValue: videoGenMode.value === "merged" ? "H3 多镜合集视频规则" : "H3 单镜视频规则",
-    confirmButtonText: "保存",
-    cancelButtonText: "取消",
-  }).catch(() => null);
-  const name = res?.value?.trim();
-  if (!name) return;
-  try {
-    const saved = await studioApi.saveRecipe({
-      name,
-      scope: "ai_system",
-      prompt: content,
-      isDefault: false,
-    });
-    setRecipes(saved.recipes);
-    pushToast({ kind: "success", text: `已保存配方「${name}」` });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  }
 }
 
 function formatSecTimestamp(sec: number): string {
@@ -2156,6 +2197,7 @@ const jobLabels: Record<string, string> = {
   uploading: "上传参考图",
   queued_comfy: "QwenEdit 计算中",
   downloading: "下载校验",
+  reviewing: "AI 质检中",
   saved: "已保存",
   failed: "失败",
   skipped: "已跳过",
@@ -2189,7 +2231,7 @@ function videoBadgeText(status: string): string {
 function jobStatusTagClass(status: string): string {
   if (status === "saved") return "accent";
   if (status === "failed") return "danger";
-  if (["running", "uploading", "queued_comfy", "downloading"].includes(status)) return "info";
+  if (["running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(status)) return "info";
   return "";
 }
 
@@ -2363,6 +2405,16 @@ async function retryFailedBatch(batchId: string) {
             font-size: 11.5px;
             overflow-wrap: anywhere;
           }
+
+          .aiReviewLiveHint {
+            font-size: 11.5px;
+            line-height: 1.45;
+            max-width: 220px;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+          }
         }
 
         .cardSelectBox {
@@ -2427,6 +2479,78 @@ async function retryFailedBatch(batchId: string) {
 
         .shotSeedLine {
           font-size: 11px;
+        }
+
+        .aiReviewBox {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+
+          .aiReviewSummaryBtn {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            width: 100%;
+            padding: 4px 6px;
+            border: 1px solid var(--studioBorder);
+            border-radius: 6px;
+            background: var(--studioBgSurface);
+            cursor: pointer;
+            text-align: left;
+            min-width: 0;
+
+            &:hover {
+              border-color: var(--studioBorderStrong);
+            }
+
+            .aiReviewReasonText {
+              flex: 1;
+              min-width: 0;
+              font-size: 11.5px;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+          }
+
+          .aiReviewDetail {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 7px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--studioBorder);
+            background: var(--studioBgSurface);
+            font-size: 11.5px;
+            line-height: 1.5;
+
+            .aiReviewDetailErr {
+              overflow-wrap: anywhere;
+            }
+
+            .aiReviewStep {
+              display: flex;
+              flex-direction: column;
+              gap: 2px;
+
+              .aiReviewStepHead {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+              }
+
+              .aiReviewStepText,
+              .aiReviewStepSummary {
+                overflow-wrap: anywhere;
+              }
+            }
+
+            .aiReviewOriginPrompt {
+              padding-top: 5px;
+              border-top: 1px dashed var(--studioBorder);
+              overflow-wrap: anywhere;
+            }
+          }
         }
 
         .videoErrLine {
@@ -2519,30 +2643,6 @@ async function retryFailedBatch(batchId: string) {
         align-items: center;
         flex-wrap: wrap;
         gap: 6px;
-      }
-    }
-
-    .h3SysBox {
-      padding: 10px;
-      border-radius: 8px;
-      border: 1px solid var(--studioBorder);
-      background: var(--studioBgElevated);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-
-      .h3SysHead {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 8px;
-
-        .h3SysBtns {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
       }
     }
 

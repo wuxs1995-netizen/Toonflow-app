@@ -195,7 +195,12 @@
                   <td class="num mutedText">{{ formatDuration(job.durationMs) }}</td>
                   <td class="promptCol">
                     <span v-if="job.error" class="errorText">{{ job.error }}</span>
-                    <span v-else class="mutedText jobPromptText" :title="job.prompt">{{ job.prompt }}</span>
+                    <template v-else>
+                      <span v-if="job.aiReview" class="aiReviewNote" :title="job.aiReview.error || job.aiReview.reason">
+                        {{ aiReviewQueueNote(job) }}
+                      </span>
+                      <span class="mutedText jobPromptText" :title="job.prompt">{{ job.prompt }}</span>
+                    </template>
                   </td>
                   <td>
                     <div class="jobOps">
@@ -332,7 +337,12 @@
                   <td class="num mutedText">{{ formatDuration(job.durationMs) }}</td>
                   <td class="promptCol">
                     <span v-if="job.error" class="errorText">{{ job.error }}</span>
-                    <span v-else class="mutedText jobPromptText" :title="job.prompt">{{ job.prompt }}</span>
+                    <template v-else>
+                      <span v-if="job.aiReview" class="aiReviewNote" :title="job.aiReview.error || job.aiReview.reason">
+                        {{ aiReviewQueueNote(job) }}
+                      </span>
+                      <span class="mutedText jobPromptText" :title="job.prompt">{{ job.prompt }}</span>
+                    </template>
                   </td>
                   <td>
                     <div class="jobOps">
@@ -399,6 +409,7 @@ const jobStatusMap: Record<string, { label: string; cls: string }> = {
   uploading: { label: "上传参考图", cls: "info" },
   queued_comfy: { label: "ComfyUI 计算中", cls: "info" },
   downloading: { label: "下载校验", cls: "info" },
+  reviewing: { label: "AI 质检中", cls: "info" },
   saved: { label: "已保存", cls: "accent" },
   failed: { label: "失败", cls: "danger" },
   skipped: { label: "已跳过", cls: "" },
@@ -460,6 +471,16 @@ function batchStatusLabel(batch: BatchRecord): string {
 
 function jobStatusMeta(status: string) {
   return jobStatusMap[status] || { label: status, cls: "" };
+}
+
+function aiReviewQueueNote(job: BatchJob): string {
+  const r = job.aiReview;
+  if (!r) return "";
+  if (r.status === "reviewing") return `AI 质检第 ${r.attempts} 轮中…`;
+  if (r.status === "retrying") return `AI 调词重绘中 (${r.retries}/${r.maxRetries})：${r.summary || r.reason}`;
+  if (r.status === "passed") return r.retries > 0 ? `AI 重绘 ${r.retries} 次通过：${r.reason}` : `AI 质检通过：${r.reason}`;
+  if (r.status === "exhausted") return `AI 重绘 ${r.retries} 次未达标：${r.reason}`;
+  return `AI 质检异常：${r.error || "已保留原图"}`;
 }
 
 function countSaved(batch: BatchRecord): number {
@@ -639,6 +660,15 @@ function openJobLightbox(batch: BatchRecord, job: BatchJob) {
 
   .promptCol {
     max-width: 320px;
+
+    .aiReviewNote {
+      display: block;
+      font-size: 11.5px;
+      color: var(--studioTextSecondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
     .jobPromptText {
       display: block;

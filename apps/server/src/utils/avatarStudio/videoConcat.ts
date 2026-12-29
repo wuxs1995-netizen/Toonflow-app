@@ -118,6 +118,7 @@ export async function concatH3Videos({
   workspaceRoot,
   folder,
   filenames,
+  clips,
   outputTemplate,
   batchId,
   db,
@@ -126,28 +127,36 @@ export async function concatH3Videos({
 }: {
   workspaceRoot: string;
   folder: string;
-  filenames: string[];
+  filenames?: string[];
+  clips?: { folder: string; filename: string }[];
   outputTemplate?: string;
   batchId?: string | null;
   db: StudioDb;
   signal?: AbortSignal;
   ffmpegPaths?: { ffmpeg: string; ffprobe: string };
 }): Promise<StitchedVideoRecord> {
-  if (!Array.isArray(filenames) || filenames.length < 2) {
+  const resolvedClips = Array.isArray(clips) && clips.length
+    ? clips
+    : Array.isArray(filenames)
+      ? filenames.map(filename => ({ folder, filename }))
+      : [];
+  if (resolvedClips.length < 2) {
     throw Object.assign(new Error("至少需要 2 条已生成的视频才能进行拼接"), { status: 400 });
   }
-  if (filenames.length > 100) {
+  if (resolvedClips.length > 100) {
     throw Object.assign(new Error("单次最多支持拼接 100 条视频"), { status: 400 });
   }
 
   const startedAt = Date.now();
   const inputPaths: string[] = [];
-  for (const name of filenames) {
-    const record = db.getGeneration(workspaceRoot, folder, name);
+  const clipLabels: string[] = [];
+  for (const clip of resolvedClips) {
+    const record = db.getGeneration(workspaceRoot, clip.folder, clip.filename);
     if (record?.mode !== "h3") {
-      throw Object.assign(new Error(`视频「${name}」不是已登记的 H3 视频`), { status: 404 });
+      throw Object.assign(new Error(`视频「${clip.folder}/${clip.filename}」不是已登记的 H3 视频`), { status: 404 });
     }
-    inputPaths.push(await resourcePath(workspaceRoot, folder, name, { video: true }));
+    inputPaths.push(await resourcePath(workspaceRoot, clip.folder, clip.filename, { video: true }));
+    clipLabels.push(clip.folder === folder ? clip.filename : `${clip.folder}/${clip.filename}`);
   }
 
   const tools = ffmpegPaths ?? await prepareWorkspaceFfmpeg(signal);
@@ -243,13 +252,13 @@ export async function concatH3Videos({
       folder,
       filename: savedFilename,
       mode: "h3",
-      prompt: `由 ${filenames.length} 条逐镜视频按顺序拼接：${filenames.join(" + ")}`,
+      prompt: `由 ${clipLabels.length} 条视频按顺序拼接：${clipLabels.join(" + ")}`,
       negative: "",
       width: targetW,
       height: targetH,
       seed: null,
-      referenceFile: filenames[0] ?? null,
-      params: { stitched: true, clipCount: filenames.length },
+      referenceFile: clipLabels[0] ?? null,
+      params: { stitched: true, clipCount: clipLabels.length },
       batchId: batchId ?? null,
       batchJobId: null,
       createdAt,
@@ -259,8 +268,8 @@ export async function concatH3Videos({
       id: randomUUID(),
       folder,
       filename: savedFilename,
-      clipCount: filenames.length,
-      clipFiles: [...filenames],
+      clipCount: clipLabels.length,
+      clipFiles: clipLabels,
       width: targetW,
       height: targetH,
       durationMs,

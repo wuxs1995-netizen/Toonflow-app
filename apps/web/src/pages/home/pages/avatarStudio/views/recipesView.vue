@@ -85,7 +85,7 @@
               />
             </div>
 
-            <div v-if="editing.scope !== 'ai_system'" class="fieldGroup">
+            <div v-if="!isSystemScope(activeScope)" class="fieldGroup">
               <span class="fieldLabel">绑定默认文件名（可选）</span>
               <input
                 v-model="editing.defaultFilename"
@@ -95,19 +95,19 @@
             </div>
 
             <label v-else class="paramRowInline defaultToggle">
-              <span>设为默认 AI 系统提示词</span>
+              <span>设为该类默认指令</span>
               <input v-model="editing.isDefault" type="checkbox" class="defaultCheckbox" />
             </label>
           </div>
 
           <div class="fieldGroup">
             <span class="fieldLabel">
-              {{ editing.scope === "ai_system" ? "系统提示词内容" : isVideo ? "视频提示词" : "正向提示词" }}
+              {{ isSystemScope(activeScope) ? "系统提示词内容" : isVideo ? "视频提示词" : "正向提示词" }}
             </span>
             <textarea
               v-model="editing.prompt"
               class="studioTextarea"
-              :rows="editing.scope === 'ai_system' ? 12 : 6"
+              :rows="isSystemScope(activeScope) ? 12 : 6"
               :placeholder="isVideo ? '例如：镜头缓慢拉近，人物自然眨眼，转头看向镜头。' : undefined"
             />
           </div>
@@ -117,7 +117,7 @@
             <textarea v-model="editing.negative" class="studioTextarea" rows="3" />
           </div>
 
-          <div v-if="editing.scope !== 'ai_system'" class="fieldGroup">
+          <div v-if="!isSystemScope(activeScope)" class="fieldGroup">
             <span class="fieldLabel">默认尺寸（可选）</span>
             <select
               class="studioSelect"
@@ -161,15 +161,30 @@ import { IconCopy, IconEdit, IconPlus, IconStarFilled, IconTrash } from "@tabler
 import { studioApi } from "../api";
 import paramsForm from "../components/paramsForm.vue";
 import { formatTime } from "../naming";
-import type { Recipe, RecipeScope, WorkflowSchema } from "../types";
+import type { Recipe, RecipeScope, SystemRecipeScope, WorkflowSchema } from "../types";
 import { useStudio } from "../useStudio";
 
 const recipeGroups: [RecipeScope, string][] = [
   ["qwen", "Qwen 图生图"],
   ["krea", "Krea2 文生图"],
   ["h3", "H3 图生视频"],
+  ["storyboard_system", "分镜提示词指令"],
+  ["h3_multi_system", "H3 多镜规则"],
+  ["h3_single_system", "H3 单镜规则"],
   ["ai_system", "AI 系统提示词"],
 ];
+
+function isSystemScope(s: RecipeScope): s is SystemRecipeScope {
+  return s === "ai_system" || s === "storyboard_system" || s === "h3_single_system" || s === "h3_multi_system";
+}
+
+function defaultPromptForScope(s: RecipeScope): string {
+  if (s === "qwen") return bootstrap.value?.defaults.prompt || "";
+  if (s === "storyboard_system") return bootstrap.value?.defaultStoryboardSystemPrompt || "";
+  if (s === "h3_multi_system") return bootstrap.value?.defaultH3MultiShotSystemPrompt || "";
+  if (s === "h3_single_system") return bootstrap.value?.defaultH3SystemPrompt || "";
+  return "";
+}
 
 const { bootstrap, recipes, setRecipes, pushToast } = useStudio();
 const scope = ref<RecipeScope>("qwen");
@@ -185,7 +200,7 @@ function defaultParams(s?: WorkflowSchema): Record<string, boolean | number> {
 
 const list = computed(() => recipes.value.filter(r => r.scope === scope.value));
 const activeScope = computed(() => editing.value?.scope ?? scope.value);
-const schema = computed(() => (activeScope.value === "ai_system" ? undefined : bootstrap.value?.workflows[activeScope.value]));
+const schema = computed(() => (isSystemScope(activeScope.value) ? undefined : bootstrap.value?.workflows[activeScope.value]));
 const isVideo = computed(() => activeScope.value === "h3");
 
 function countByScope(key: RecipeScope): number {
@@ -193,23 +208,23 @@ function countByScope(key: RecipeScope): number {
 }
 
 function openNew() {
-  const s = scope.value === "ai_system" ? undefined : bootstrap.value?.workflows[scope.value];
+  const s = isSystemScope(scope.value) ? undefined : bootstrap.value?.workflows[scope.value];
   const [defaultWidth, defaultHeight] = s?.sizes?.[0] ?? [1024, 1024];
   editing.value = {
     scope: scope.value,
     name: "",
-    prompt: scope.value === "qwen" ? bootstrap.value?.defaults.prompt || "" : "",
+    prompt: defaultPromptForScope(scope.value),
     negative: scope.value === "qwen" ? bootstrap.value?.defaults.negative || "" : "",
     defaultFilename: "",
-    defaultWidth,
-    defaultHeight,
+    defaultWidth: isSystemScope(scope.value) ? null : defaultWidth,
+    defaultHeight: isSystemScope(scope.value) ? null : defaultHeight,
     params: s ? defaultParams(s) : null,
     isDefault: false,
   };
 }
 
 function openEdit(r: Recipe) {
-  const s = r.scope === "ai_system" ? undefined : bootstrap.value?.workflows[r.scope];
+  const s = isSystemScope(r.scope) ? undefined : bootstrap.value?.workflows[r.scope];
   editing.value = {
     ...r,
     params: s ? { ...defaultParams(s), ...(r.params || {}) } : null,

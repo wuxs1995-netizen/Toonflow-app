@@ -13,6 +13,7 @@ export default router.post(
     folder: z.string().min(1).max(300),
     filenames: z.array(z.string().min(1).max(255)).min(2).max(100),
     sourceStoryboardBatchId: z.string().max(100).optional(),
+    pipelineId: z.string().max(100).optional(),
     outputTemplate: z.string().max(180).optional(),
   }),
   async (req, res) => {

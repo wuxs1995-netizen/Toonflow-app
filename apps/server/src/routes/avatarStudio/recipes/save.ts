@@ -11,7 +11,7 @@ export default router.post(
   validateFields({
     id: z.string().optional(),
     name: z.string().min(1).max(64),
-    scope: z.enum(["qwen", "krea", "h3", "ai_system"]),
+    scope: z.enum(["qwen", "krea", "h3", "ai_system", "storyboard_system", "h3_single_system", "h3_multi_system"]),
     prompt: z.string().min(1).max(16000),
     negative: z.string().optional(),
     defaultFilename: z.string().nullable().optional(),

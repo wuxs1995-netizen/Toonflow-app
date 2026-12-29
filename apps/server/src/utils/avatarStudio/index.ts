@@ -10,18 +10,24 @@ import { createEventHub, type EventHub } from "./events";
 import { pickFolder } from "./folderPicker";
 import { ConflictError, buildBatchJobs } from "./jobs";
 import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
+import { createDefaultPipelineData, createPipelineEngine, type PipelineEngine } from "./pipelineEngine";
 import {
   analyzeImagePrompt,
   defaultH3MultiShotSystemPrompt,
   defaultH3SystemPrompt,
   defaultImageAnalyzeSystemPrompt,
+  defaultPipelinePlanSystemPrompt,
   defaultStoryboardSystemPrompt,
+  defaultStoryExpandSystemPrompt,
   defaultSystemPrompt,
   draftPrompts,
+  expandStoryPlan,
   hasLocalKey,
   listRemoteModels,
   normalizeAiConfig,
+  planVideoPipeline,
   refinePrompts,
+  rewriteStoryEpisode,
   validateSystemPrompt,
 } from "./promptAi";
 import { createQueueEngine, type QueueEngine } from "./queue";
@@ -37,7 +43,22 @@ import {
   scanResources,
   softDeleteFile,
 } from "./resources";
-import type { AiConfig, AiProfile, ApprovalPolicy, BatchAsset, BatchReference, Recipe, ScannedFolder } from "./types";
+import type {
+  AiConfig,
+  AiProfile,
+  ApprovalPolicy,
+  BatchAsset,
+  BatchReference,
+  PipelineAspectRatio,
+  PipelineCharacterLook,
+  PipelineScene,
+  Recipe,
+  ScannedFolder,
+  VideoPipelineData,
+  VideoPipelineRecord,
+  VideoStoryData,
+  VideoStoryRecord,
+} from "./types";
 import { workflowSchemas } from "./workflows";
 import { ensureDirectory } from "./workspace";
 
@@ -55,6 +76,7 @@ interface StudioRuntime {
   events: EventHub;
   comfy: ComfyClient;
   queue: QueueEngine;
+  pipelineEngine: PipelineEngine;
   queueStarted: boolean;
   scans: Map<string, ScanEntry>;
   activeDrafts: Map<string, { controller: AbortController }>;
@@ -153,6 +175,7 @@ async function createRuntime(): Promise<StudioRuntime> {
 
   let comfyRef: ComfyClient | null = null;
   let queueRef: QueueEngine | null = null;
+  let pipelineEngineRef: PipelineEngine | null = null;
 
   const syncMonitor = (clientCount?: number) => {
     if (!comfyRef) return;
@@ -174,13 +197,29 @@ async function createRuntime(): Promise<StudioRuntime> {
   });
   comfyRef = comfy;
 
+  const getAiRuntime = () => ({
+    config: normalizeAiConfig(db.getMeta("ai_config", defaultAiConfig)),
+    apiKey: db.getMeta<string | null>("ai_api_key"),
+  });
+
   const queue = createQueueEngine({
     db,
     events,
     getComfyClient: () => comfy,
+    getAiRuntime,
     onActivityChange: () => syncMonitor(),
+    onBatchChanged: batch => pipelineEngineRef?.syncBatchToPipeline(batch),
   });
   queueRef = queue;
+
+  const pipelineEngine = createPipelineEngine({
+    db,
+    events,
+    getQueue: () => queue,
+    getComfyClient: () => comfy,
+    getAiRuntime,
+  });
+  pipelineEngineRef = pipelineEngine;
 
   const runtime: StudioRuntime = {
     canonicalDataRoot,
@@ -188,6 +227,7 @@ async function createRuntime(): Promise<StudioRuntime> {
     events,
     comfy,
     queue,
+    pipelineEngine,
     queueStarted: false,
     scans: new Map(),
     activeDrafts: new Map(),
@@ -301,6 +341,8 @@ export async function getBootstrap() {
     defaults,
     defaultSystemPrompt,
     defaultStoryboardSystemPrompt,
+    defaultPipelinePlanSystemPrompt,
+    defaultStoryExpandSystemPrompt,
     storyboardSystemPrompt: runtime.db.getMeta<string | null>("storyboard_system_prompt", null),
     defaultImageAnalyzeSystemPrompt,
     imageAnalyzeSystemPrompt: runtime.db.getMeta<string | null>("image_analyze_system_prompt", null),
@@ -566,6 +608,14 @@ export async function createBatch(data: Record<string, any>) {
         ? { replaceSourceFilename: data.replaceSourceFilename.trim() }
         : {}),
       ...(stylePreset?.prompt ? { stylePreset } : {}),
+      ...(mode === "storyboard" && data.aiReview?.enabled === true
+        ? {
+            aiReview: {
+              enabled: true,
+              maxRetries: Math.min(3, Math.max(1, Math.round(Number(data.aiReview.maxRetries) || 2))),
+            },
+          }
+        : {}),
       ...(isPerShotH3
         ? {
             perJobPrompts: true,
@@ -602,6 +652,7 @@ export async function concatBatchVideos(
     folder: string;
     filenames: string[];
     sourceStoryboardBatchId?: string;
+    pipelineId?: string;
     outputTemplate?: string;
   },
   signal?: AbortSignal,
@@ -634,6 +685,10 @@ export async function concatBatchVideos(
         },
       });
     }
+  }
+
+  if (payload.pipelineId) {
+    runtime.pipelineEngine.recordStitchedVideo(payload.pipelineId, stitched);
   }
 
   runtime.events.emit("resources:changed", { root: targetRoot, folder: payload.folder, mode: "h3" });
@@ -896,6 +951,543 @@ export async function streamBatchAsset(_req: Request, res: Response, batchId: st
   res.end(asset.bytes);
 }
 
+export async function streamPipelineAsset(_req: Request, res: Response, pipelineId: string, assetId: string) {
+  const runtime = await getRuntime();
+  const asset = runtime.db.getPipelineAsset(pipelineId, assetId);
+  if (!asset) {
+    res.status(404).json({ code: 404, data: null, message: "流水线参考图不存在" });
+    return;
+  }
+  const type = imageMime(asset.filename) || "application/octet-stream";
+  res.writeHead(200, {
+    "Content-Type": type,
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Length": asset.bytes.byteLength,
+  });
+  res.end(asset.bytes);
+}
+
+export async function streamStoryAsset(_req: Request, res: Response, storyId: string, assetId: string) {
+  const runtime = await getRuntime();
+  const asset = runtime.db.getStoryAsset(storyId, assetId);
+  if (!asset) {
+    res.status(404).json({ code: 404, data: null, message: "故事参考图不存在" });
+    return;
+  }
+  const type = imageMime(asset.filename) || "application/octet-stream";
+  res.writeHead(200, {
+    "Content-Type": type,
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Length": asset.bytes.byteLength,
+  });
+  res.end(asset.bytes);
+}
+
+export async function listPipelines(reqRoot?: string): Promise<VideoPipelineRecord[]> {
+  const runtime = await getRuntime();
+  if (reqRoot) {
+    const target = await checkedRoot(reqRoot);
+    return runtime.db.listPipelines(target);
+  }
+  return runtime.db.listPipelines();
+}
+
+export async function createPipeline(payload: {
+  root?: string;
+  title?: string;
+  parentFolder?: string;
+  aspectRatio?: PipelineAspectRatio;
+}): Promise<VideoPipelineRecord> {
+  const runtime = await getRuntime();
+  const targetRoot = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  runtime.db.touchWorkspace(targetRoot);
+  const approvalPolicy = runtime.db.getMeta<ApprovalPolicy>("default_approval_policy", "first");
+  const data = createDefaultPipelineData({
+    parentFolder: payload.parentFolder ?? ".",
+    aspectRatio: payload.aspectRatio ?? "16:9",
+    approvalPolicy,
+  });
+  const created = runtime.db.savePipeline({
+    workspaceRoot: targetRoot,
+    title: payload.title?.trim() || "未命名视频流水线",
+    data,
+  });
+  runtime.events.emit("pipeline:updated", { pipeline: created });
+  return created;
+}
+
+export async function savePipeline(payload: {
+  id: string;
+  title?: string;
+  data: Record<string, unknown>;
+}): Promise<VideoPipelineRecord> {
+  const runtime = await getRuntime();
+  const existing = runtime.db.getPipeline(payload.id);
+  if (!existing) throw new ConflictError("未找到对应的视频流水线项目");
+  const nextTitle = payload.title !== undefined ? (payload.title.trim() || existing.title) : existing.title;
+  let saved = runtime.db.savePipeline({
+    id: existing.id,
+    workspaceRoot: existing.workspaceRoot,
+    title: nextTitle,
+    data: payload.data as unknown as VideoPipelineData,
+  });
+  if (runtime.pipelineEngine.syncPipelineAssetsToStory(saved)) {
+    saved = runtime.db.savePipeline({
+      id: saved.id,
+      workspaceRoot: saved.workspaceRoot,
+      title: saved.title,
+      data: saved.data,
+    });
+  }
+  runtime.events.emit("pipeline:updated", { pipeline: saved });
+  return saved;
+}
+
+export async function deletePipeline(id: string): Promise<{ deleted: boolean }> {
+  const runtime = await getRuntime();
+  const existing = runtime.db.getPipeline(id);
+  if (existing?.data.autoRun.active) {
+    runtime.pipelineEngine.stopAutoRun(id);
+  }
+  runtime.db.deletePipeline(id);
+  runtime.events.emit("pipeline:deleted", { id });
+  return { deleted: true };
+}
+
+export async function uploadPipelineAsset(payload: {
+  pipelineId: string;
+  filename: string;
+  contentBase64: string;
+}): Promise<{ assetId: string; filename: string }> {
+  const runtime = await getRuntime();
+  const pipeline = runtime.db.getPipeline(payload.pipelineId);
+  if (!pipeline) throw new ConflictError("未找到对应的视频流水线项目");
+  const parsed = parseImagePayload(payload.filename, payload.contentBase64);
+  const saved = runtime.db.savePipelineAsset({
+    pipelineId: pipeline.id,
+    filename: parsed.filename,
+    bytes: parsed.bytes,
+  });
+  return { assetId: saved.id, filename: saved.filename };
+}
+
+export async function planPipeline(
+  payload: {
+    script: string;
+    count?: number;
+    aspectRatio?: PipelineAspectRatio;
+    styleLabel?: string;
+    stylePrompt?: string;
+    characters?: { name: string; description?: string }[];
+    existingLooks?: { id: string; characterIndex: number; name: string; outfitDescription?: string; ready: boolean }[];
+    existingScenes?: { id: string; name: string; description?: string; ready: boolean }[];
+    storyContext?: string;
+    systemPrompt?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime({ startQueue: false });
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  return planVideoPipeline(payload, { config, apiKey, signal });
+}
+
+export async function submitPipelineAssets(payload: {
+  pipelineId: string;
+  lookIds?: string[];
+  sceneIds?: string[];
+  force?: boolean;
+}) {
+  const runtime = await getRuntime();
+  const batches = await runtime.pipelineEngine.submitAssets(payload.pipelineId, payload);
+  return { batches, pipeline: runtime.db.getPipeline(payload.pipelineId) };
+}
+
+export async function submitPipelineShots(payload: {
+  pipelineId: string;
+  shotIds?: string[];
+  force?: boolean;
+  rerollSeed?: boolean;
+  approvalPolicy?: ApprovalPolicy;
+}) {
+  const runtime = await getRuntime();
+  const batch = await runtime.pipelineEngine.submitShots(payload.pipelineId, payload);
+  return { batch, pipeline: runtime.db.getPipeline(payload.pipelineId) };
+}
+
+export async function generatePipelineVideoPrompts(
+  payload: {
+    pipelineId: string;
+    mode?: "perShot" | "merged";
+    shotIds?: string[];
+    overwrite?: boolean;
+    h3SingleSystemPrompt?: string;
+    h3MultiSystemPrompt?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime();
+  const pipeline = await runtime.pipelineEngine.generateVideoPrompts(payload.pipelineId, payload, signal);
+  return { pipeline };
+}
+
+export async function submitPipelineVideo(payload: {
+  pipelineId: string;
+  mode?: "perShot" | "merged";
+  shotIds?: string[];
+  approvalPolicy?: ApprovalPolicy;
+}) {
+  const runtime = await getRuntime();
+  const batch = await runtime.pipelineEngine.submitVideo(payload.pipelineId, payload);
+  return { batch, pipeline: runtime.db.getPipeline(payload.pipelineId) };
+}
+
+export async function controlPipelineAutoRun(payload: {
+  pipelineId: string;
+  action: "start" | "stop";
+  h3SingleSystemPrompt?: string;
+  h3MultiSystemPrompt?: string;
+}) {
+  const runtime = await getRuntime();
+  const pipeline = payload.action === "start"
+    ? await runtime.pipelineEngine.startAutoRun(payload.pipelineId, {
+        h3SingleSystemPrompt: payload.h3SingleSystemPrompt,
+        h3MultiSystemPrompt: payload.h3MultiSystemPrompt,
+      })
+    : runtime.pipelineEngine.stopAutoRun(payload.pipelineId);
+  return { pipeline };
+}
+
+function createDefaultStoryData(options: {
+  parentFolder?: string;
+  aspectRatio?: PipelineAspectRatio;
+} = {}): VideoStoryData {
+  return {
+    background: "",
+    premise: "",
+    outline: "",
+    episodeCountMode: "auto",
+    targetEpisodeCount: 4,
+    aspectRatio: options.aspectRatio ?? "16:9",
+    stylePresetId: "none",
+    customStyleText: "",
+    videoStylePresetId: "none",
+    videoCustomStyleText: "",
+    parentFolder: options.parentFolder ?? ".",
+    storyFolder: null,
+    characters: [],
+    sharedLooks: [],
+    sharedScenes: [],
+    episodes: [],
+    compiledVideos: [],
+  };
+}
+
+function sanitizeFolderSegment(value: string, fallback: string): string {
+  const cleaned = value.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 48);
+  return cleaned || fallback;
+}
+
+export async function listStories(reqRoot?: string): Promise<VideoStoryRecord[]> {
+  const runtime = await getRuntime();
+  if (reqRoot) {
+    const target = await checkedRoot(reqRoot);
+    return runtime.db.listStories(target);
+  }
+  return runtime.db.listStories();
+}
+
+export async function createStory(payload: {
+  root?: string;
+  title?: string;
+  parentFolder?: string;
+  aspectRatio?: PipelineAspectRatio;
+}): Promise<VideoStoryRecord> {
+  const runtime = await getRuntime();
+  const targetRoot = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  runtime.db.touchWorkspace(targetRoot);
+  const data = createDefaultStoryData({
+    parentFolder: payload.parentFolder ?? ".",
+    aspectRatio: payload.aspectRatio ?? "16:9",
+  });
+  const created = runtime.db.saveStory({
+    workspaceRoot: targetRoot,
+    title: payload.title?.trim() || "未命名多集故事",
+    data,
+  });
+  runtime.events.emit("story:updated", { story: created });
+  return created;
+}
+
+export async function saveStory(payload: {
+  id: string;
+  title?: string;
+  data: Record<string, unknown>;
+}): Promise<VideoStoryRecord> {
+  const runtime = await getRuntime();
+  const existing = runtime.db.getStory(payload.id);
+  if (!existing) throw new ConflictError("未找到对应的故事项目");
+  const nextTitle = payload.title !== undefined ? (payload.title.trim() || existing.title) : existing.title;
+  const saved = runtime.db.saveStory({
+    id: existing.id,
+    workspaceRoot: existing.workspaceRoot,
+    title: nextTitle,
+    data: payload.data as unknown as VideoStoryData,
+  });
+  runtime.events.emit("story:updated", { story: saved });
+  return saved;
+}
+
+export async function deleteStory(id: string): Promise<{ deleted: boolean }> {
+  const runtime = await getRuntime();
+  runtime.db.deleteStory(id);
+  runtime.events.emit("story:deleted", { id });
+  return { deleted: true };
+}
+
+export async function uploadStoryAsset(payload: {
+  storyId: string;
+  filename: string;
+  contentBase64: string;
+}): Promise<{ assetId: string; filename: string }> {
+  const runtime = await getRuntime();
+  const story = runtime.db.getStory(payload.storyId);
+  if (!story) throw new ConflictError("未找到对应的故事项目");
+  const parsed = parseImagePayload(payload.filename, payload.contentBase64);
+  const saved = runtime.db.saveStoryAsset({
+    storyId: story.id,
+    filename: parsed.filename,
+    bytes: parsed.bytes,
+  });
+  return { assetId: saved.id, filename: saved.filename };
+}
+
+export async function expandStory(
+  payload: {
+    background?: string;
+    premise: string;
+    episodeCount?: number;
+    aspectRatio?: PipelineAspectRatio;
+    styleLabel?: string;
+    stylePrompt?: string;
+    characters?: { name: string; description?: string }[];
+    systemPrompt?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime({ startQueue: false });
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  return expandStoryPlan(payload, { config, apiKey, signal });
+}
+
+export async function rewriteEpisode(
+  payload: {
+    storyTitle?: string;
+    background?: string;
+    outline?: string;
+    episodeNumber: number;
+    currentTitle?: string;
+    currentSynopsis?: string;
+    prevSummary?: string;
+    nextSummary?: string;
+    feedback?: string;
+    characters?: { name: string; description?: string }[];
+    styleLabel?: string;
+    stylePrompt?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime({ startQueue: false });
+  const config = getAiSettings(runtime);
+  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  return rewriteStoryEpisode(payload, { config, apiKey, signal });
+}
+
+export async function openStoryEpisode(payload: {
+  storyId: string;
+  episodeId: string;
+}): Promise<{ story: VideoStoryRecord; pipeline: VideoPipelineRecord }> {
+  const runtime = await getRuntime();
+  const story = runtime.db.getStory(payload.storyId);
+  if (!story) throw new ConflictError("未找到对应的故事项目");
+  const episode = story.data.episodes.find(e => e.id === payload.episodeId);
+  if (!episode) throw new ConflictError("未找到对应的剧集");
+
+  if (episode.pipelineId) {
+    const existingPipeline = runtime.db.getPipeline(episode.pipelineId);
+    if (existingPipeline) {
+      let dirty = false;
+      for (const storyChar of story.data.characters) {
+        if (!existingPipeline.data.characters.some(c => c.id === storyChar.id)) {
+          existingPipeline.data.characters.push({ ...storyChar });
+          dirty = true;
+        }
+      }
+      for (const sharedLook of story.data.sharedLooks) {
+        if (!existingPipeline.data.looks.some(l => l.sharedAssetId === sharedLook.id)) {
+          existingPipeline.data.looks.push({
+            id: randomUUID(),
+            characterId: sharedLook.characterId,
+            sharedAssetId: sharedLook.id,
+            name: sharedLook.name,
+            outfitDescription: sharedLook.outfitDescription,
+            useBaseDirectly: sharedLook.useBaseDirectly,
+            prompt: sharedLook.prompt,
+            outfitRefImage: null,
+            overrideImage: sharedLook.image,
+            outputFolder: null,
+            outputFile: null,
+            batchId: null,
+            jobId: null,
+            seed: null,
+            status: sharedLook.image || sharedLook.useBaseDirectly ? "ready" : "idle",
+            error: null,
+          });
+          dirty = true;
+        }
+      }
+      for (const sharedScene of story.data.sharedScenes) {
+        if (!existingPipeline.data.scenes.some(s => s.sharedAssetId === sharedScene.id)) {
+          existingPipeline.data.scenes.push({
+            id: randomUUID(),
+            sharedAssetId: sharedScene.id,
+            name: sharedScene.name,
+            description: sharedScene.description,
+            mode: sharedScene.mode,
+            prompt: sharedScene.prompt,
+            sourceImage: sharedScene.mode === "direct" ? sharedScene.image : null,
+            overrideImage: sharedScene.mode === "direct" ? null : sharedScene.image,
+            outputFolder: null,
+            outputFile: null,
+            batchId: null,
+            jobId: null,
+            seed: null,
+            status: sharedScene.image ? "ready" : "idle",
+            error: null,
+          });
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        const updated = runtime.db.savePipeline({
+          id: existingPipeline.id,
+          workspaceRoot: existingPipeline.workspaceRoot,
+          title: existingPipeline.title,
+          data: existingPipeline.data,
+        });
+        runtime.events.emit("pipeline:updated", { pipeline: updated });
+        return { story, pipeline: updated };
+      }
+      return { story, pipeline: existingPipeline };
+    }
+  }
+
+  const approvalPolicy = runtime.db.getMeta<ApprovalPolicy>("default_approval_policy", "first");
+  const epLabel = `第${String(episode.episodeNumber).padStart(2, "0")}集`;
+  const epSafeName = sanitizeFolderSegment(episode.title, epLabel);
+  const data = createDefaultPipelineData({
+    parentFolder: story.data.storyFolder || story.data.parentFolder || ".",
+    aspectRatio: story.data.aspectRatio,
+    approvalPolicy,
+  });
+  data.storyId = story.id;
+  data.episodeId = episode.id;
+  data.episodeNumber = episode.episodeNumber;
+  data.script = episode.synopsis;
+  data.shotCount = episode.suggestedShots || 6;
+  data.stylePresetId = story.data.stylePresetId;
+  data.customStyleText = story.data.customStyleText;
+  data.videoStylePresetId = story.data.videoStylePresetId;
+  data.videoCustomStyleText = story.data.videoCustomStyleText;
+  data.subfolderName = `${epLabel}_${epSafeName}`;
+  data.characters = story.data.characters.map(c => ({ ...c }));
+  data.looks = story.data.sharedLooks.map<PipelineCharacterLook>(sharedLook => ({
+    id: randomUUID(),
+    characterId: sharedLook.characterId,
+    sharedAssetId: sharedLook.id,
+    name: sharedLook.name,
+    outfitDescription: sharedLook.outfitDescription,
+    useBaseDirectly: sharedLook.useBaseDirectly,
+    prompt: sharedLook.prompt,
+    outfitRefImage: null,
+    overrideImage: sharedLook.image,
+    outputFolder: null,
+    outputFile: null,
+    batchId: null,
+    jobId: null,
+    seed: null,
+    status: sharedLook.image || sharedLook.useBaseDirectly ? "ready" : "idle",
+    error: null,
+  }));
+  data.scenes = story.data.sharedScenes.map<PipelineScene>(sharedScene => ({
+    id: randomUUID(),
+    sharedAssetId: sharedScene.id,
+    name: sharedScene.name,
+    description: sharedScene.description,
+    mode: sharedScene.mode,
+    prompt: sharedScene.prompt,
+    sourceImage: sharedScene.mode === "direct" ? sharedScene.image : null,
+    overrideImage: sharedScene.mode === "direct" ? null : sharedScene.image,
+    outputFolder: null,
+    outputFile: null,
+    batchId: null,
+    jobId: null,
+    seed: null,
+    status: sharedScene.image ? "ready" : "idle",
+    error: null,
+  }));
+
+  const pipelineTitle = `${epLabel} · ${episode.title || "未命名剧集"}`;
+  const createdPipeline = runtime.db.savePipeline({
+    workspaceRoot: story.workspaceRoot,
+    title: pipelineTitle,
+    data,
+  });
+  episode.pipelineId = createdPipeline.id;
+  const savedStory = runtime.db.saveStory({
+    id: story.id,
+    workspaceRoot: story.workspaceRoot,
+    title: story.title,
+    data: story.data,
+  });
+  runtime.events.emit("pipeline:updated", { pipeline: createdPipeline });
+  runtime.events.emit("story:updated", { story: savedStory });
+  return { story: savedStory, pipeline: createdPipeline };
+}
+
+export async function concatStoryEpisodes(
+  payload: {
+    storyId: string;
+    clips: { folder: string; filename: string }[];
+    outputTemplate?: string;
+  },
+  signal?: AbortSignal,
+): Promise<{ stitched: StitchedVideoRecord; story: VideoStoryRecord }> {
+  const runtime = await getRuntime();
+  const story = runtime.db.getStory(payload.storyId);
+  if (!story) throw new ConflictError("未找到对应的故事项目");
+  const folder = story.data.storyFolder || story.data.parentFolder || payload.clips[0]?.folder || ".";
+  const stitched = await concatH3Videos({
+    workspaceRoot: story.workspaceRoot,
+    folder,
+    clips: payload.clips,
+    outputTemplate: payload.outputTemplate || `${sanitizeFolderSegment(story.title, "故事合集")}_全集拼接`,
+    db: runtime.db,
+    signal,
+  });
+  story.data.compiledVideos = [stitched, ...story.data.compiledVideos].slice(0, 30);
+  const savedStory = runtime.db.saveStory({
+    id: story.id,
+    workspaceRoot: story.workspaceRoot,
+    title: story.title,
+    data: story.data,
+  });
+  runtime.events.emit("resources:changed", { root: story.workspaceRoot, folder, mode: "h3" });
+  runtime.events.emit("story:updated", { story: savedStory });
+  return { stitched, story: savedStory };
+}
+
 export async function shutdownAvatarStudio() {
   if (!activeRuntime) return;
   const runtime = activeRuntime;
@@ -903,6 +1495,7 @@ export async function shutdownAvatarStudio() {
   runtimePromise = null;
   for (const { controller } of runtime.activeDrafts.values()) controller.abort();
   runtime.activeDrafts.clear();
+  runtime.pipelineEngine.shutdown();
   runtime.comfy.close();
   runtime.events.close();
   if (runtime.queueStarted) await runtime.queue.shutdown();

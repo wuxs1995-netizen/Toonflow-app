@@ -16,7 +16,7 @@ export const defaultAiConfig: AiConfig = {
   endpoint: "https://api.unlid.ai/v1/chat/completions",
   model: "gemma-4-31b-uncensored",
   temperature: 0.85,
-  maxTokens: 4096,
+  maxTokens: 16384,
   batchSize: 10,
 };
 

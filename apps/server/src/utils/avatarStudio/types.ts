@@ -1,6 +1,7 @@
 export type WorkflowKind = "qwen" | "krea" | "h3";
 export type BatchMode = WorkflowKind | "refine" | "storyboard";
-export type RecipeScope = WorkflowKind | "ai_system";
+export type SystemRecipeScope = "ai_system" | "storyboard_system" | "h3_single_system" | "h3_multi_system";
+export type RecipeScope = WorkflowKind | SystemRecipeScope;
 export type ApprovalPolicy = "first" | "none" | "every";
 
 export type BatchState =
@@ -20,10 +21,40 @@ export type JobStatus =
   | "uploading"
   | "queued_comfy"
   | "downloading"
+  | "reviewing"
   | "saved"
   | "failed"
   | "skipped"
   | "cancelled";
+
+export interface StoryboardAiReviewConfig {
+  enabled: boolean;
+  maxRetries: number;
+}
+
+export interface JobAiReviewAttempt {
+  attempt: number;
+  passed: boolean;
+  reason: string;
+  summary?: string;
+  adjustedPrompt?: string;
+  adjustedNegative?: string;
+  seed?: number | null;
+  createdAt: number;
+}
+
+export interface JobAiReviewResult {
+  status: "reviewing" | "retrying" | "passed" | "exhausted" | "error";
+  attempts: number;
+  retries: number;
+  maxRetries: number;
+  passed: boolean;
+  reason: string;
+  summary?: string;
+  error?: string;
+  originalPrompt?: string;
+  history: JobAiReviewAttempt[];
+}
 
 export type ParamValue = boolean | number;
 export type WorkflowParams = Record<string, ParamValue>;
@@ -120,6 +151,7 @@ export interface BatchJob {
   status: JobStatus;
   comfyPromptId: string | null;
   error: string | null;
+  aiReview?: JobAiReviewResult | null;
   durationMs: number | null;
   createdAt: number;
   finishedAt: number | null;
@@ -133,7 +165,10 @@ export interface BatchRecord {
   approvalPolicy: ApprovalPolicy;
   reviewJobId?: string;
   state: BatchState;
-  config: Record<string, unknown> & { extraReferences?: string[] };
+  config: Record<string, unknown> & {
+    extraReferences?: string[];
+    aiReview?: StoryboardAiReviewConfig;
+  };
   sortOrder: number;
   createdAt: number;
   startedAt: number | null;
@@ -234,4 +269,237 @@ export interface InboxData {
   root: string;
   next: string;
   items: InboxItem[];
+}
+
+export interface StitchedVideoRecord {
+  id: string;
+  folder: string;
+  filename: string;
+  clipCount: number;
+  clipFiles: string[];
+  width: number;
+  height: number;
+  durationMs: number;
+  createdAt: number;
+}
+
+export type PipelineAspectRatio = "16:9" | "9:16" | "1:1";
+export type PipelineStep = "plan" | "assets" | "shots" | "video";
+
+export type PipelineImageSource =
+  | { kind: "workspace"; folder: string; filename: string }
+  | { kind: "pipelineAsset"; assetId: string; filename: string }
+  | { kind: "storyAsset"; storyId: string; assetId: string; filename: string };
+
+export interface PipelineCharacter {
+  id: string;
+  name: string;
+  description: string;
+  baseImage: PipelineImageSource | null;
+}
+
+export interface PipelineCharacterLook {
+  id: string;
+  characterId: string;
+  sharedAssetId?: string | null;
+  name: string;
+  outfitDescription: string;
+  useBaseDirectly: boolean;
+  prompt: string;
+  outfitRefImage: PipelineImageSource | null;
+  overrideImage: PipelineImageSource | null;
+  outputFolder: string | null;
+  outputFile: string | null;
+  batchId: string | null;
+  jobId: string | null;
+  seed: number | null;
+  imageVersion?: number | null;
+  status: "idle" | "queued" | "running" | "ready" | "failed";
+  error: string | null;
+}
+
+export interface PipelineScene {
+  id: string;
+  sharedAssetId?: string | null;
+  name: string;
+  description: string;
+  mode: "krea" | "qwen" | "direct";
+  prompt: string;
+  sourceImage: PipelineImageSource | null;
+  overrideImage: PipelineImageSource | null;
+  outputFolder: string | null;
+  outputFile: string | null;
+  batchId: string | null;
+  jobId: string | null;
+  seed: number | null;
+  imageVersion?: number | null;
+  status: "idle" | "queued" | "running" | "ready" | "failed";
+  error: string | null;
+}
+
+export type ShotRefBinding =
+  | { kind: "look"; lookId: string }
+  | { kind: "scene"; sceneId: string }
+  | { kind: "image"; source: PipelineImageSource; label?: string };
+
+export interface PipelineShot {
+  id: string;
+  name: string;
+  prompt: string;
+  videoMotion: string;
+  durationSec: number;
+  refs: ShotRefBinding[];
+  outputFolder: string | null;
+  outputFile: string | null;
+  batchId: string | null;
+  jobId: string | null;
+  seed: number | null;
+  imageVersion?: number | null;
+  status: "idle" | "queued" | "running" | "ready" | "failed";
+  error: string | null;
+  h3Prompt: string;
+  h3PromptDurationMs: number | null;
+  videoBatchId: string | null;
+  videoJobId: string | null;
+  videoOutputFile: string | null;
+  selectedForVideo: boolean;
+}
+
+export interface PipelineAutoRunState {
+  active: boolean;
+  stage: "idle" | "assets" | "shots" | "videoPrompts" | "video" | "done" | "paused" | "failed";
+  message: string | null;
+  error: string | null;
+  updatedAt: number;
+}
+
+export interface VideoPipelineData {
+  storyId?: string | null;
+  episodeId?: string | null;
+  episodeNumber?: number | null;
+  activeStep: PipelineStep;
+  script: string;
+  countMode: "auto" | "fixed";
+  shotCount: number;
+  aspectRatio: PipelineAspectRatio;
+  stylePresetId: string;
+  customStyleText: string;
+  videoStylePresetId: string;
+  videoCustomStyleText: string;
+  parentFolder: string;
+  subfolderName: string;
+  outputFolder: string | null;
+  assetsFolder: string | null;
+  negative: string;
+  imageSize: string;
+  lookSize: string;
+  sceneSize: string;
+  seedText: string;
+  approvalPolicy: ApprovalPolicy;
+  aiReviewEnabled: boolean;
+  aiReviewMaxRetries: number;
+  qwenParams: WorkflowParams;
+  kreaParams: WorkflowParams;
+  videoMode: "perShot" | "merged";
+  h3Size: string;
+  h3SeedText: string;
+  h3ApprovalPolicy: ApprovalPolicy;
+  h3Params: WorkflowParams;
+  autoConcat: boolean;
+  mergedH3Prompt: string;
+  mergedH3PromptDurationMs: number | null;
+  characters: PipelineCharacter[];
+  looks: PipelineCharacterLook[];
+  scenes: PipelineScene[];
+  shots: PipelineShot[];
+  assetBatchIds: string[];
+  storyboardBatchIds: string[];
+  videoBatchIds: string[];
+  stitchedVideos: StitchedVideoRecord[];
+  autoRun: PipelineAutoRunState;
+}
+
+export interface VideoPipelineRecord {
+  id: string;
+  workspaceRoot: string;
+  title: string;
+  data: VideoPipelineData;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PipelineAsset {
+  id: string;
+  pipelineId: string;
+  filename: string;
+  bytes: Uint8Array;
+  createdAt: number;
+}
+
+export interface StorySharedLook {
+  id: string;
+  characterId: string;
+  name: string;
+  outfitDescription: string;
+  useBaseDirectly: boolean;
+  prompt: string;
+  image: PipelineImageSource | null;
+  updatedAt: number;
+}
+
+export interface StorySharedScene {
+  id: string;
+  name: string;
+  description: string;
+  mode: "krea" | "qwen" | "direct";
+  prompt: string;
+  image: PipelineImageSource | null;
+  updatedAt: number;
+}
+
+export interface StoryEpisodeItem {
+  id: string;
+  episodeNumber: number;
+  title: string;
+  synopsis: string;
+  continuityNote: string;
+  suggestedShots: number;
+  pipelineId: string | null;
+}
+
+export interface VideoStoryData {
+  background: string;
+  premise: string;
+  outline: string;
+  episodeCountMode: "auto" | "fixed";
+  targetEpisodeCount: number;
+  aspectRatio: PipelineAspectRatio;
+  stylePresetId: string;
+  customStyleText: string;
+  videoStylePresetId: string;
+  videoCustomStyleText: string;
+  parentFolder: string;
+  storyFolder: string | null;
+  characters: PipelineCharacter[];
+  sharedLooks: StorySharedLook[];
+  sharedScenes: StorySharedScene[];
+  episodes: StoryEpisodeItem[];
+  compiledVideos: StitchedVideoRecord[];
+}
+
+export interface VideoStoryRecord {
+  id: string;
+  workspaceRoot: string;
+  title: string;
+  data: VideoStoryData;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoryAsset {
+  id: string;
+  storyId: string;
+  filename: string;
+  bytes: Uint8Array;
+  createdAt: number;
 }

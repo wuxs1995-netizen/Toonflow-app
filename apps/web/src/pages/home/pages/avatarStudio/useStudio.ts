@@ -15,6 +15,8 @@ import type {
   ResourceScan,
   ReuseDraftPayload,
   ToastMessage,
+  VideoPipelineRecord,
+  VideoStoryRecord,
   WorkspaceEntry,
 } from "./types";
 
@@ -42,6 +44,8 @@ export function createStudioContext() {
 
   const recipes = ref<Recipe[]>([]);
   const batches = ref<BatchRecord[]>([]);
+  const pipelines = ref<VideoPipelineRecord[]>([]);
+  const stories = ref<VideoStoryRecord[]>([]);
   const comfyStatus = ref<ComfyStatus | null>(null);
   const liveProgress = ref<LiveProgress>({
     promptId: null,
@@ -115,6 +119,8 @@ export function createStudioContext() {
         if (result.workspaces) workspaces.value = result.workspaces;
         localStorage.setItem("avatarStudio.lastRoot", result.root);
         studioApi.getInbox(result.root).then(d => { inbox.value = d; }).catch(() => {});
+        studioApi.listPipelines(result.root).then(list => { pipelines.value = list; }).catch(() => {});
+        studioApi.listStories(result.root).then(list => { stories.value = list; }).catch(() => {});
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -155,6 +161,52 @@ export function createStudioContext() {
     const version = queueEventVersion;
     const list = await studioApi.listBatches();
     if (version === queueEventVersion) batches.value = list;
+  }
+
+  async function refreshPipelines(root?: string) {
+    const targetRoot = root ?? currentRoot.value;
+    if (!targetRoot) return;
+    pipelines.value = await studioApi.listPipelines(targetRoot);
+  }
+
+  function upsertPipeline(record: VideoPipelineRecord) {
+    if (currentRoot.value && record.workspaceRoot !== currentRoot.value) return;
+    const idx = pipelines.value.findIndex(p => p.id === record.id);
+    if (idx >= 0) {
+      const next = [...pipelines.value];
+      next[idx] = record;
+      next.sort((a, b) => b.updatedAt - a.updatedAt);
+      pipelines.value = next;
+    } else {
+      pipelines.value = [record, ...pipelines.value];
+    }
+  }
+
+  function removePipelineLocal(id: string) {
+    pipelines.value = pipelines.value.filter(p => p.id !== id);
+  }
+
+  async function refreshStories(root?: string) {
+    const targetRoot = root ?? currentRoot.value;
+    if (!targetRoot) return;
+    stories.value = await studioApi.listStories(targetRoot);
+  }
+
+  function upsertStory(record: VideoStoryRecord) {
+    if (currentRoot.value && record.workspaceRoot !== currentRoot.value) return;
+    const idx = stories.value.findIndex(s => s.id === record.id);
+    if (idx >= 0) {
+      const next = [...stories.value];
+      next[idx] = record;
+      next.sort((a, b) => b.updatedAt - a.updatedAt);
+      stories.value = next;
+    } else {
+      stories.value = [record, ...stories.value];
+    }
+  }
+
+  function removeStoryLocal(id: string) {
+    stories.value = stories.value.filter(s => s.id !== id);
   }
 
   async function controlBatch(batchId: string, action: string, extra?: Record<string, unknown>) {
@@ -278,6 +330,42 @@ export function createStudioContext() {
       }
     });
 
+    es.addEventListener("pipeline:updated", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { pipeline?: VideoPipelineRecord };
+        if (data?.pipeline) upsertPipeline(data.pipeline);
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("pipeline:deleted", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { id?: string };
+        if (data?.id) removePipelineLocal(data.id);
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("story:updated", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { story?: VideoStoryRecord };
+        if (data?.story) upsertStory(data.story);
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
+    es.addEventListener("story:deleted", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { id?: string };
+        if (data?.id) removeStoryLocal(data.id);
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
     es.addEventListener("draft:progress", ev => {
       try {
         const data = JSON.parse((ev as MessageEvent).data);
@@ -361,6 +449,8 @@ export function createStudioContext() {
           scan.value = initialScan;
           if (initialScan.workspaces) workspaces.value = initialScan.workspaces;
           studioApi.getInbox(initialScan.root).then(d => { if (!disposed) inbox.value = d; }).catch(() => {});
+          studioApi.listPipelines(initialScan.root).then(list => { if (!disposed) pipelines.value = list; }).catch(() => {});
+          studioApi.listStories(initialScan.root).then(list => { if (!disposed) stories.value = list; }).catch(() => {});
         }
       } catch {
         if (!disposed) {
@@ -369,6 +459,8 @@ export function createStudioContext() {
             scan.value = fallbackScan;
             if (fallbackScan.workspaces) workspaces.value = fallbackScan.workspaces;
             studioApi.getInbox(fallbackScan.root).then(d => { if (!disposed) inbox.value = d; }).catch(() => {});
+            studioApi.listPipelines(fallbackScan.root).then(list => { if (!disposed) pipelines.value = list; }).catch(() => {});
+            studioApi.listStories(fallbackScan.root).then(list => { if (!disposed) stories.value = list; }).catch(() => {});
           }
         }
       }
@@ -411,9 +503,17 @@ export function createStudioContext() {
     setRecipes,
 
     batches,
+    pipelines,
+    stories,
     comfyStatus,
     liveProgress,
     refreshBatches,
+    refreshPipelines,
+    upsertPipeline,
+    removePipelineLocal,
+    refreshStories,
+    upsertStory,
+    removeStoryLocal,
     controlBatch,
     enqueueBatch,
 

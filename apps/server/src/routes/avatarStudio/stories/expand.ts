@@ -1,0 +1,38 @@
+import { Router } from "express";
+import { z } from "zod";
+import { validateFields } from "@/lib/middleware";
+import { success } from "@/lib/responseFormat";
+import u from "@/utils";
+
+const router = Router();
+
+export default router.post(
+  "/",
+  validateFields({
+    background: z.string().max(4000).optional(),
+    premise: z.string().max(6000).trim().min(1),
+    episodeCount: z.number().int().min(0).max(20).optional(),
+    aspectRatio: z.enum(["16:9", "9:16", "1:1"]).optional(),
+    styleLabel: z.string().max(80).optional(),
+    stylePrompt: z.string().max(1200).optional(),
+    characters: z.array(z.object({
+      name: z.string().max(64),
+      description: z.string().max(300).optional(),
+    })).max(10).optional(),
+    systemPrompt: z.string().max(16000).optional(),
+  }),
+  async (req, res) => {
+    if (!u.workspace.isLocalWorkspaceRequest(req)) {
+      throw Object.assign(new Error("仅允许本机页面使用 AI 故事拓展服务"), { status: 403 });
+    }
+    u.multiTenant.requireDirectModelAccess();
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    try {
+      const plan = await u.avatarStudio.expandStory(req.body, controller.signal);
+      if (!res.destroyed) res.json(success(plan));
+    } catch (error) {
+      if (!res.destroyed) throw error;
+    }
+  },
+);

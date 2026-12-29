@@ -6,9 +6,22 @@ import { sizes } from "./config";
 import type { StudioDb } from "./db";
 import type { EventHub } from "./events";
 import { ConflictError } from "./jobs";
-import { promoteVariant, resourcePath, softDeleteFile } from "./resources";
+import { reviewStoryboardImage } from "./promptAi";
+import { imageMime, promoteVariant, resourcePath, softDeleteFile } from "./resources";
 import { textFolder } from "./textJobs";
-import type { ApprovalPolicy, BatchAsset, BatchJob, BatchJobInput, BatchMode, BatchRecord, BatchReference } from "./types";
+import type {
+  AiConfig,
+  ApprovalPolicy,
+  BatchAsset,
+  BatchJob,
+  BatchJobInput,
+  BatchMode,
+  BatchRecord,
+  BatchReference,
+  JobAiReviewAttempt,
+  JobAiReviewResult,
+  StoryboardAiReviewConfig,
+} from "./types";
 import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
 import { normalizeParams, workflowSchemas } from "./workflows";
 import { ensureDirectory, prepareFolder } from "./workspace";
@@ -19,12 +32,16 @@ export function createQueueEngine({
   db,
   events,
   getComfyClient,
+  getAiRuntime,
   onActivityChange,
+  onBatchChanged,
 }: {
   db: StudioDb;
   events: EventHub;
   getComfyClient: () => ComfyClient;
+  getAiRuntime?: () => { config: AiConfig; apiKey: string | null };
   onActivityChange?: (active: boolean) => void;
+  onBatchChanged?: (batch: BatchRecord) => void;
 }) {
   let activeBatchId: string | null = null;
   let activeJobId: string | null = null;
@@ -32,6 +49,12 @@ export function createQueueEngine({
   let activePromise: Promise<void> | null = null;
   let shuttingDown = false;
   const previews = new Map<string, Buffer>();
+
+  function notifyBatch(batchId: string) {
+    if (!onBatchChanged) return;
+    const latest = db.getBatch(batchId);
+    if (latest) onBatchChanged(latest);
+  }
 
   function emitQueue(extra?: Record<string, unknown>) {
     events?.emit("queue:updated", {
@@ -108,12 +131,14 @@ export function createQueueEngine({
     activeBatchId = target.id;
     onActivityChange?.(true);
     activePromise = runBatch(target.id).finally(() => {
+      const finishedId = target.id;
       activePromise = null;
       activeBatchId = null;
       activeJobId = null;
       activeController = null;
       onActivityChange?.(false);
       emitQueue();
+      notifyBatch(finishedId);
       if (!shuttingDown) void pump();
     });
   }
@@ -224,6 +249,7 @@ export function createQueueEngine({
         });
         saved = true;
         events?.emit("resources:changed", { root: batch.workspaceRoot, folder: job.folder, mode: batch.mode });
+        notifyBatch(batchId);
       } catch (error) {
         if (signal.aborted) return;
         const err = error as Error & { cause?: Error };
@@ -234,6 +260,7 @@ export function createQueueEngine({
           durationMs: Date.now() - started,
           finishedAt: Date.now(),
         });
+        notifyBatch(batchId);
       }
 
       activeJobId = null;
@@ -324,84 +351,261 @@ export function createQueueEngine({
 
     signal.throwIfAborted();
     const targetDir = join(root, folder);
-    const settings = {
-      mode: batch.mode === "storyboard" ? "qwen" : batch.mode,
-      prompt: job.prompt,
-      negative: job.negative ?? "",
-      width: job.width,
-      height: job.height,
-      seed: job.seed ?? undefined,
-      reference: resolvedReferences ? undefined : refFile,
-      extraReferences: resolvedReferences ? undefined : extraReferences,
-      resolvedReferences,
-      params: job.params ?? {},
-    };
+    const rawAiReview = batch.mode === "storyboard"
+      ? (batch.config.aiReview as StoryboardAiReviewConfig | undefined)
+      : undefined;
+    const aiReviewEnabled = Boolean(rawAiReview?.enabled && getAiRuntime);
+    const maxRetries = aiReviewEnabled
+      ? Math.min(3, Math.max(1, Math.round(Number(rawAiReview?.maxRetries) || 2)))
+      : 0;
+    const stylePreset = batch.config.stylePreset as { label?: string; prompt?: string } | undefined;
 
-    let capturedSeed = job.seed;
-    let capturedParams = job.params;
+    const initialPrompt = job.prompt;
+    let currentPrompt = job.prompt;
+    let currentNegative = job.negative ?? "";
+    let currentSeed: number | undefined = job.seed ?? undefined;
+    let finalFilename = job.outputFile;
+    let finalSeed: number | null = job.seed;
+    let finalParams = job.params;
+    const reviewHistory: JobAiReviewAttempt[] = [];
+    let finalAiReview: JobAiReviewResult | null = null;
 
-    const result = await getComfyClient().generate(targetDir, settings, job.outputFile, {
-      signal,
-      detailed: true,
-      uploadCache,
-      onPreview: needPreview && batch.mode !== "h3" ? png => { previews.set(batch.id, png); } : undefined,
-      onSubmitted: (promptId, meta) => {
-        if (meta?.seed !== undefined) capturedSeed = meta.seed;
-        if (meta?.params) capturedParams = meta.params;
-        db.updateJob(job.id, {
-          comfyPromptId: promptId,
-          seed: capturedSeed ?? null,
-          params: capturedParams,
-        });
-        emitQueue();
-      },
-      onPhase: phase => {
-        db.updateJob(job.id, { status: phase });
-        emitQueue();
-      },
-    });
+    for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+      signal.throwIfAborted();
+      const settings = {
+        mode: batch.mode === "storyboard" ? "qwen" : batch.mode,
+        prompt: currentPrompt,
+        negative: currentNegative,
+        width: job.width,
+        height: job.height,
+        seed: currentSeed,
+        reference: resolvedReferences ? undefined : refFile,
+        extraReferences: resolvedReferences ? undefined : extraReferences,
+        resolvedReferences,
+        params: job.params ?? {},
+      };
 
-    signal.throwIfAborted();
-    const savedFilename = typeof result === "string" ? result : result.filename;
-    const finalSeed = typeof result === "object" && result?.seed !== undefined ? result.seed : capturedSeed;
-    const finalParams = typeof result === "object" && result?.params ? result.params : capturedParams;
+      let capturedSeed: number | null = currentSeed ?? null;
+      let capturedParams = job.params;
 
-    // 仅在新图完整落盘后才将旧图移入回收站并接管原文件名，避免参考图即自身或失败时丢失原图。
-    let finalFilename = savedFilename;
-    if (batch.config.replaceOriginal === true && batch.mode !== "h3") {
-      if (savedFilename.toLowerCase() !== job.outputFile.toLowerCase()) {
-        await promoteVariant(root, folder, savedFilename, job.outputFile);
-        finalFilename = job.outputFile;
-      }
-      const sourceToTrash = typeof batch.config.replaceSourceFilename === "string"
-        ? batch.config.replaceSourceFilename.trim()
-        : "";
-      if (sourceToTrash && sourceToTrash.toLowerCase() !== finalFilename.toLowerCase()) {
-        try {
-          await softDeleteFile(root, folder, sourceToTrash);
-          db.deleteGeneration(root, folder, sourceToTrash);
-        } catch {
-          // 原文件可能已被移动或删除
+      const result = await getComfyClient().generate(targetDir, settings, job.outputFile, {
+        signal,
+        detailed: true,
+        uploadCache,
+        onPreview: needPreview && batch.mode !== "h3" ? png => { previews.set(batch.id, png); } : undefined,
+        onSubmitted: (promptId, meta) => {
+          if (meta?.seed !== undefined) capturedSeed = meta.seed;
+          if (meta?.params) capturedParams = meta.params;
+          db.updateJob(job.id, {
+            comfyPromptId: promptId,
+            seed: capturedSeed ?? null,
+            params: capturedParams,
+          });
+          emitQueue();
+        },
+        onPhase: phase => {
+          db.updateJob(job.id, { status: phase });
+          emitQueue();
+        },
+      });
+
+      signal.throwIfAborted();
+      const savedFilename = typeof result === "string" ? result : result.filename;
+      finalSeed = typeof result === "object" && result?.seed !== undefined ? result.seed : capturedSeed;
+      finalParams = typeof result === "object" && result?.params ? result.params : capturedParams;
+
+      // 仅在新图完整落盘后才将旧图移入回收站并接管原文件名，避免参考图即自身或失败时丢失原图。
+      finalFilename = savedFilename;
+      if (batch.config.replaceOriginal === true && batch.mode !== "h3") {
+        if (savedFilename.toLowerCase() !== job.outputFile.toLowerCase()) {
+          await promoteVariant(root, folder, savedFilename, job.outputFile);
+          finalFilename = job.outputFile;
+        }
+        const sourceToTrash = typeof batch.config.replaceSourceFilename === "string"
+          ? batch.config.replaceSourceFilename.trim()
+          : "";
+        if (sourceToTrash && sourceToTrash.toLowerCase() !== finalFilename.toLowerCase()) {
+          try {
+            await softDeleteFile(root, folder, sourceToTrash);
+            db.deleteGeneration(root, folder, sourceToTrash);
+          } catch {
+            // 原文件可能已被移动或删除
+          }
         }
       }
+
+      if (!aiReviewEnabled) break;
+
+      const reviewingState: JobAiReviewResult = {
+        status: "reviewing",
+        attempts: attempt,
+        retries: attempt - 1,
+        maxRetries,
+        passed: false,
+        reason: reviewHistory.at(-1)?.reason ?? "",
+        summary: reviewHistory.at(-1)?.summary,
+        ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+        history: [...reviewHistory],
+      };
+      db.updateJob(job.id, {
+        status: "reviewing",
+        comfyPromptId: null,
+        seed: finalSeed ?? null,
+        params: finalParams,
+        aiReview: reviewingState,
+      });
+      emitQueue();
+
+      let review;
+      try {
+        const generatedBytes = await readFile(join(targetDir, finalFilename), { signal });
+        const aiRuntime = getAiRuntime!();
+        const reviewRefs = (resolvedReferences ?? []).map(ref => ({
+          filename: ref.filename,
+          mimeType: imageMime(ref.filename) || "image/png",
+          bytes: ref.bytes,
+        }));
+        review = await reviewStoryboardImage(
+          {
+            prompt: currentPrompt,
+            negative: currentNegative,
+            styleLabel: stylePreset?.label,
+            stylePrompt: stylePreset?.prompt,
+            generatedImage: {
+              mimeType: imageMime(finalFilename) || "image/png",
+              bytes: generatedBytes,
+            },
+            references: reviewRefs,
+            previousAttempts: reviewHistory.map(item => ({
+              attempt: item.attempt,
+              reason: item.reason,
+              summary: item.summary,
+            })),
+            attempt,
+            maxRetries,
+          },
+          {
+            config: aiRuntime.config,
+            apiKey: aiRuntime.apiKey,
+            signal,
+          },
+        );
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const err = error as Error & { cause?: Error };
+        const errMsg = [err.message, err.cause?.message].filter(Boolean).join(" ") || "AI 质检失败";
+        finalAiReview = {
+          status: "error",
+          attempts: attempt,
+          retries: attempt - 1,
+          maxRetries,
+          passed: false,
+          reason: reviewHistory.at(-1)?.reason ?? "",
+          error: errMsg,
+          ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+          history: [...reviewHistory],
+        };
+        break;
+      }
+
+      signal.throwIfAborted();
+      reviewHistory.push({
+        attempt,
+        passed: review.passed,
+        reason: review.reason,
+        ...(review.summary ? { summary: review.summary } : {}),
+        ...(!review.passed && review.prompt ? { adjustedPrompt: review.prompt } : {}),
+        ...(!review.passed && review.negative !== undefined ? { adjustedNegative: review.negative } : {}),
+        seed: finalSeed ?? null,
+        createdAt: Date.now(),
+      });
+
+      if (review.passed) {
+        finalAiReview = {
+          status: "passed",
+          attempts: attempt,
+          retries: attempt - 1,
+          maxRetries,
+          passed: true,
+          reason: review.reason,
+          summary: reviewHistory.length > 1 ? reviewHistory[reviewHistory.length - 2]?.summary : undefined,
+          ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+          history: [...reviewHistory],
+        };
+        break;
+      }
+
+      if (attempt <= maxRetries) {
+        try {
+          await softDeleteFile(root, folder, finalFilename);
+        } catch {
+          // 文件可能已被外部移动或删除
+        }
+        const nextPrompt = review.prompt?.trim() || currentPrompt;
+        const nextNegative = review.negative !== undefined ? review.negative.trim() : currentNegative;
+        currentPrompt = nextPrompt;
+        currentNegative = nextNegative;
+        currentSeed = undefined;
+
+        const retryingState: JobAiReviewResult = {
+          status: "retrying",
+          attempts: attempt,
+          retries: attempt,
+          maxRetries,
+          passed: false,
+          reason: review.reason,
+          summary: review.summary,
+          originalPrompt: initialPrompt,
+          history: [...reviewHistory],
+        };
+        db.updateJob(job.id, {
+          status: "running",
+          prompt: currentPrompt,
+          negative: currentNegative,
+          seed: null,
+          aiReview: retryingState,
+        });
+        job.prompt = currentPrompt;
+        job.negative = currentNegative;
+        emitQueue();
+        continue;
+      }
+
+      finalAiReview = {
+        status: "exhausted",
+        attempts: attempt,
+        retries: attempt - 1,
+        maxRetries,
+        passed: false,
+        reason: review.reason,
+        summary: review.summary,
+        ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+        history: [...reviewHistory],
+      };
+      break;
     }
 
     db.updateJob(job.id, {
       folder,
       outputFile: finalFilename,
+      prompt: currentPrompt,
+      negative: currentNegative,
       seed: finalSeed ?? null,
       params: finalParams,
+      ...(aiReviewEnabled ? { aiReview: finalAiReview } : {}),
     });
     job.folder = folder;
     job.outputFile = finalFilename;
+    job.prompt = currentPrompt;
+    job.negative = currentNegative;
 
     db.recordGeneration({
       workspaceRoot: root,
       folder,
       filename: finalFilename,
       mode: batch.mode,
-      prompt: job.prompt,
-      negative: job.negative,
+      prompt: currentPrompt,
+      negative: currentNegative,
       width: job.width,
       height: job.height,
       seed: finalSeed ?? null,
@@ -483,6 +687,7 @@ export function createQueueEngine({
         status: "pending",
         error: null,
         comfyPromptId: null,
+        aiReview: null,
         prompt: nextPrompt,
         negative: nextNegative,
         seed: Number.isSafeInteger(nextSeed) && nextSeed! >= 0 ? nextSeed : null,
@@ -531,6 +736,7 @@ export function createQueueEngine({
       }
       previews.delete(batchId);
       emitQueue();
+      notifyBatch(batchId);
       void pump();
       return db.getBatch(batchId);
     }
@@ -550,7 +756,7 @@ export function createQueueEngine({
       if (targetJobs.length !== requestedIds.length) throw new ConflictError("未找到目标任务");
 
       for (const job of targetJobs) {
-        if (activeJobId === job.id || ["running", "uploading", "queued_comfy", "downloading"].includes(job.status)) {
+        if (activeJobId === job.id || ["running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(job.status)) {
           throw new ConflictError(`任务「${job.name}」正在执行中，请等待完成或先取消`);
         }
       }
@@ -618,6 +824,7 @@ export function createQueueEngine({
           status: "pending",
           error: null,
           comfyPromptId: null,
+          aiReview: null,
           durationMs: null,
           finishedAt: null,
           prompt: singlePrompt ?? job.prompt,
@@ -648,6 +855,7 @@ export function createQueueEngine({
         db.updateBatch(batchId, { state: "queued", finishedAt: null });
       }
       emitQueue();
+      notifyBatch(batchId);
       void pump();
       return db.getBatch(batchId);
     }
@@ -657,11 +865,12 @@ export function createQueueEngine({
       if (!job || !["failed", "cancelled"].includes(job.status)) {
         throw new ConflictError("仅可重试失败或已取消的任务");
       }
-      db.updateJob(job.id, { status: "pending", error: null, comfyPromptId: null });
+      db.updateJob(job.id, { status: "pending", error: null, comfyPromptId: null, aiReview: null });
       if (["completed", "completed_with_errors", "cancelled", "first_failed"].includes(batch.state)) {
         db.updateBatch(batchId, { state: "queued", finishedAt: null });
       }
       emitQueue();
+      notifyBatch(batchId);
       void pump();
       return db.getBatch(batchId);
     }
@@ -670,12 +879,13 @@ export function createQueueEngine({
       const failed = batch.items.filter(j => j.status === "failed");
       if (!failed.length) throw new ConflictError("该批次没有失败的任务");
       for (const job of failed) {
-        db.updateJob(job.id, { status: "pending", error: null, comfyPromptId: null });
+        db.updateJob(job.id, { status: "pending", error: null, comfyPromptId: null, aiReview: null });
       }
       if (["completed", "completed_with_errors", "cancelled", "first_failed"].includes(batch.state)) {
         db.updateBatch(batchId, { state: "queued", finishedAt: null });
       }
       emitQueue();
+      notifyBatch(batchId);
       void pump();
       return db.getBatch(batchId);
     }
@@ -685,7 +895,7 @@ export function createQueueEngine({
       if (!job) throw new ConflictError("仅可移除等待中的任务");
       db.deleteJob(job.id);
       const updated = db.getBatch(batchId)!;
-      const remaining = updated.items.filter(j => ["pending", "running", "uploading", "queued_comfy", "downloading"].includes(j.status));
+      const remaining = updated.items.filter(j => ["pending", "running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(j.status));
       if (!remaining.length) {
         const hasFailed = updated.items.some(j => j.status === "failed");
         db.updateBatch(batchId, {
