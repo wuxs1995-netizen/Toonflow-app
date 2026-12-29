@@ -11,8 +11,10 @@ import type {
   InboxData,
   PipelineAspectRatio,
   PipelinePlanResult,
+  PipelineVideoMode,
   Recipe,
   ResourceScan,
+  ShotTransitionType,
   StitchedVideoRecord,
   StudioWorkflowBindingInfo,
   VideoPipelineData,
@@ -61,6 +63,15 @@ export function mediaPreviewUrl(batchId: string, cacheBust?: number): string {
 export function mediaBatchAssetUrl(batchId: string, assetId: string): string {
   const params = new URLSearchParams({ batchId, assetId });
   return `/api/avatarStudio/media/asset?${params.toString()}`;
+}
+
+export function mediaReviewImageUrl(batchId: string, jobId: string, attempt: number): string {
+  const params = new URLSearchParams({
+    batchId,
+    jobId,
+    attempt: String(attempt),
+  });
+  return `/api/avatarStudio/media/reviewImage?${params.toString()}`;
 }
 
 export function mediaPipelineAssetUrl(pipelineId: string, assetId: string): string {
@@ -165,18 +176,91 @@ export const studioApi = {
     payload: {
       root?: string;
       folder: string;
-      filenames: string[];
+      filenames?: string[];
+      clips?: {
+        folder: string;
+        filename: string;
+        trimStartSec?: number;
+        trimEndSec?: number;
+        speed?: number;
+        muteAudio?: boolean;
+      }[];
+      transitions?: ShotTransitionType[];
+      transitionDurations?: number[];
+      loudnorm?: boolean;
       sourceStoryboardBatchId?: string;
       pipelineId?: string;
       outputTemplate?: string;
     },
     signal?: AbortSignal,
   ) =>
-    http<{ stitched: StitchedVideoRecord; batches: BatchRecord[] }>({
+    http<{ stitched: StitchedVideoRecord; batches: BatchRecord[]; pipeline?: VideoPipelineRecord }>({
       method: "POST",
       url: "/api/avatarStudio/batches/concatVideos",
       data: payload,
       timeout: 300_000,
+      signal,
+    }),
+
+  getLocalVideoCapabilities: () =>
+    http<{
+      models: {
+        id: "rife" | "realEsrgan" | "whisper";
+        name: string;
+        installed: boolean;
+        canRun: boolean;
+        installing: boolean;
+      }[];
+    }>({
+      method: "GET",
+      url: "/api/avatarStudio/video/localCapabilities",
+    }),
+
+  extractVideoSubtitles: (
+    payload: {
+      root?: string;
+      folder?: string;
+      filename?: string;
+      pipelineId?: string;
+      source?: "whisper" | "script";
+      language?: "auto" | "zh" | "en" | "ja" | "ko";
+    },
+    signal?: AbortSignal,
+  ) =>
+    http<{ srt: string; cueCount: number }>({
+      method: "POST",
+      url: "/api/avatarStudio/video/extractSubtitles",
+      data: payload,
+      timeout: 600_000,
+      signal,
+    }),
+
+  postProcessVideo: (
+    payload: {
+      root?: string;
+      folder: string;
+      filename: string;
+      pipelineId?: string;
+      storyId?: string;
+      operation: "interpolate" | "upscale" | "burnSubtitles";
+      factor?: 2 | 4;
+      scale?: 2 | 4;
+      srtContent?: string;
+      fontSize?: number;
+      marginV?: number;
+      position?: "bottom" | "top";
+    },
+    signal?: AbortSignal,
+  ) =>
+    http<{
+      processed: StitchedVideoRecord;
+      pipeline?: VideoPipelineRecord;
+      story?: VideoStoryRecord;
+    }>({
+      method: "POST",
+      url: "/api/avatarStudio/video/postProcess",
+      data: payload,
+      timeout: 1_800_000,
       signal,
     }),
 
@@ -214,7 +298,7 @@ export const studioApi = {
     }),
 
   uploadPipelineAsset: async (pipelineId: string, file: File) =>
-    http<{ assetId: string; filename: string }>({
+    http<{ assetId: string; filename: string; kind?: "image" | "audio" }>({
       method: "POST",
       url: "/api/avatarStudio/pipelines/uploadAsset",
       data: {
@@ -222,7 +306,7 @@ export const studioApi = {
         filename: file.name,
         contentBase64: await fileToBase64(file),
       },
-      timeout: 60_000,
+      timeout: 90_000,
     }),
 
   planPipeline: (
@@ -301,7 +385,7 @@ export const studioApi = {
       aspectRatio?: PipelineAspectRatio;
       styleLabel?: string;
       stylePrompt?: string;
-      characters?: { name: string; description?: string }[];
+      characters?: { name: string; description?: string; hasImage?: boolean }[];
       systemPrompt?: string;
     },
     signal?: AbortSignal,
@@ -312,6 +396,19 @@ export const studioApi = {
       data: payload,
       timeout: 180_000,
       signal,
+    }),
+
+  submitStoryCharacters: (payload: {
+    storyId: string;
+    characterIds?: string[];
+    force?: boolean;
+    size?: string;
+  }) =>
+    http<{ batch: BatchRecord | null; story: VideoStoryRecord }>({
+      method: "POST",
+      url: "/api/avatarStudio/stories/submitCharacters",
+      data: payload,
+      timeout: 60_000,
     }),
 
   rewriteStoryEpisode: (
@@ -393,9 +490,11 @@ export const studioApi = {
   generatePipelineVideoPrompts: (
     payload: {
       pipelineId: string;
-      mode?: "perShot" | "merged";
+      mode?: PipelineVideoMode;
       shotIds?: string[];
+      groupIds?: string[];
       overwrite?: boolean;
+      replanDirecting?: boolean;
       h3SingleSystemPrompt?: string;
       h3MultiSystemPrompt?: string;
     },
@@ -411,8 +510,9 @@ export const studioApi = {
 
   submitPipelineVideo: (payload: {
     pipelineId: string;
-    mode?: "perShot" | "merged";
+    mode?: PipelineVideoMode;
     shotIds?: string[];
+    groupIds?: string[];
     approvalPolicy?: ApprovalPolicy;
   }) =>
     http<{ batch: BatchRecord; pipeline: VideoPipelineRecord | null }>({

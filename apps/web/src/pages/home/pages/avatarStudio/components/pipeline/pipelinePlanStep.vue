@@ -88,17 +88,22 @@
       </div>
 
       <div v-else class="characterGrid">
-        <article v-for="(char, idx) in data.characters" :key="char.id" class="characterCard">
+        <article
+          v-for="(char, idx) in data.characters"
+          :key="char.id"
+          class="characterCard"
+          :class="{ placeholder: !char.baseImage }"
+        >
           <div class="charThumbWrap">
             <img
               v-if="char.baseImage"
-              :src="resolveImageSourceUrl(pipeline, char.baseImage)"
+              :src="resolveImageSourceUrl(pipeline, char.baseImage, String(char.imageVersion || ''))"
               :alt="char.name"
               class="charThumb"
             />
             <div v-else class="charThumbEmpty">
               <icon-user :size="22" />
-              <span class="mutedText">未选图</span>
+              <span class="mutedText">{{ characterStatusText(char) }}</span>
             </div>
             <span class="studioTag accent num charBadge">人物 {{ idx + 1 }}</span>
           </div>
@@ -112,6 +117,7 @@
                 placeholder="角色名称（如：林夏）"
                 @input="updateCharacterField(char.id, 'name', ($event.target as HTMLInputElement).value)"
               />
+              <span v-if="!char.baseImage" class="studioTag warn">占位</span>
               <button
                 type="button"
                 class="studioBtn btnSm btnIcon btnGhost"
@@ -134,13 +140,24 @@
                 {{ describeImageSource(char.baseImage) }}
               </span>
               <button
+                v-if="data.storyId && char.portraitPrompt?.trim()"
+                type="button"
+                class="studioBtn btnSm"
+                :class="{ btnPrimary: !char.baseImage }"
+                :disabled="generatingCharacters || isCharacterRunning(char)"
+                @click="emit('generateCharacterImage', char.id)"
+              >
+                <icon-wand :size="12" />
+                {{ isCharacterRunning(char) ? "生成中" : char.baseImage ? "重生成" : "生成人物" }}
+              </button>
+              <button
                 type="button"
                 class="studioBtn btnSm btnGhost"
                 :disabled="uploading"
                 @click="emit('pickCharacterImage', char.id)"
               >
                 <icon-photo :size="12" />
-                换库图
+                {{ char.baseImage ? "换库图" : "选库图" }}
               </button>
               <button
                 type="button"
@@ -149,7 +166,7 @@
                 @click="emit('uploadCharacterImage', char.id)"
               >
                 <icon-replace :size="12" />
-                换本地
+                {{ char.baseImage ? "换本地" : "传本地" }}
               </button>
             </div>
           </div>
@@ -315,16 +332,32 @@ import {
 } from "@tabler/icons-vue";
 import { formatDuration } from "../../naming";
 import { storyboardStylePresets } from "../../stylePresets";
-import type { PipelineAspectRatio, PipelineStep, VideoPipelineData, VideoPipelineRecord } from "../../types";
-import { describeImageSource, resolveImageSourceUrl, sizesForAspectRatio } from "./pipelineHelpers";
+import type {
+  BatchRecord,
+  PipelineAspectRatio,
+  PipelineCharacter,
+  PipelineStep,
+  VideoPipelineData,
+  VideoPipelineRecord,
+} from "../../types";
+import {
+  describeImageSource,
+  findLiveJob,
+  isJobActiveStatus,
+  jobPhaseText,
+  resolveImageSourceUrl,
+  sizesForAspectRatio,
+} from "./pipelineHelpers";
 
 const props = defineProps<{
   pipeline: VideoPipelineRecord;
+  batches: BatchRecord[];
   planning: boolean;
   planElapsedMs: number;
   lastPlanDurationMs: number | null;
   planError: string;
   uploading: boolean;
+  generatingCharacters: boolean;
   planSystemPrompt: string;
   defaultPlanPrompt: string;
 }>();
@@ -333,6 +366,7 @@ const emit = defineEmits<{
   mutate: [updater: (draft: VideoPipelineData) => void];
   pickCharacterImage: [characterId: string | null];
   uploadCharacterImage: [characterId: string | null];
+  generateCharacterImage: [characterId: string];
   dropCharacterFiles: [files: File[]];
   runPlan: [];
   stopPlan: [];
@@ -402,6 +436,20 @@ function updateCustomStyle(val: string) {
     draft.customStyleText = val;
     if (syncVideo) draft.videoCustomStyleText = val;
   });
+}
+
+function isCharacterRunning(char: PipelineCharacter): boolean {
+  const job = findLiveJob(props.batches, char.batchId, char.jobId);
+  return isJobActiveStatus(job?.status) || char.status === "queued" || char.status === "running";
+}
+
+function characterStatusText(char: PipelineCharacter): string {
+  const job = findLiveJob(props.batches, char.batchId, char.jobId);
+  if (job && isJobActiveStatus(job.status)) return jobPhaseText(job.status);
+  if (char.status === "queued") return "排队中";
+  if (char.status === "running") return "生成中";
+  if (char.status === "failed") return "生成失败";
+  return "待配图";
 }
 
 function updateCharacterField(charId: string, field: "name" | "description", value: string) {
@@ -580,6 +628,11 @@ function onCharDrop(e: DragEvent) {
         border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
         min-width: 0;
+
+        &.placeholder {
+          border-style: dashed;
+          border-color: var(--studioBorderStrong);
+        }
 
         .charThumbWrap {
           position: relative;

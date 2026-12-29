@@ -141,7 +141,7 @@
               {{ data.aiReviewEnabled ? "已开启" : "关闭" }}
             </span>
           </label>
-          <span class="mutedText reviewDesc">对 Qwen 定妆照和分镜图均生效，不符预期自动调词重绘。</span>
+          <span class="mutedText reviewDesc">对 Qwen 定妆照和分镜图均生效，不符预期自动调词重绘；过程图会保留，完成后可按需自行挑选。</span>
           <div v-if="data.aiReviewEnabled" class="retryRow">
             <span class="mutedText">最多重绘</span>
             <div class="segmented">
@@ -245,7 +245,7 @@
               {{ data.aiReviewEnabled ? "已开启" : "关闭" }}
             </span>
           </label>
-          <span class="mutedText reviewDesc">出图后对照定妆/场景参考图自动检查并重绘。</span>
+          <span class="mutedText reviewDesc">出图后对照定妆/场景参考图自动检查并重绘；过程图会保留，完成后可按需自行挑选。</span>
           <div v-if="data.aiReviewEnabled" class="retryRow">
             <span class="mutedText">最多重绘</span>
             <div class="segmented">
@@ -289,7 +289,7 @@
             </select>
           </div>
 
-          <div v-if="data.videoMode === 'perShot'" class="fieldGroup">
+          <div v-if="data.videoMode !== 'merged'" class="fieldGroup">
             <span class="fieldLabel">审核策略</span>
             <select
               :value="data.h3ApprovalPolicy"
@@ -312,7 +312,7 @@
           </div>
         </div>
 
-        <div v-if="data.videoMode === 'perShot'" class="fieldGroup">
+        <div v-if="data.videoMode !== 'merged'" class="fieldGroup">
           <span class="fieldLabel">起始种子（留空随机）</span>
           <input
             :value="data.h3SeedText"
@@ -322,15 +322,161 @@
           />
         </div>
 
-        <label v-if="data.videoMode === 'perShot'" class="autoConcatToggle">
+        <label v-if="data.videoMode !== 'merged'" class="autoConcatToggle">
           <input
             :checked="data.autoConcat"
             type="checkbox"
             class="reviewCheck"
             @change="emit('mutate', d => { d.autoConcat = ($event.target as HTMLInputElement).checked; })"
           />
-          <span>全部单镜视频完成后自动按序 FFmpeg 拼接成片</span>
+          <span>{{ data.videoMode === "grouped" ? "全部场次视频完成后自动按序带转场拼接成片" : "全部单镜视频完成后自动按序带转场拼接成片" }}</span>
         </label>
+
+        <div class="aiReviewCard" :class="{ active: data.visualDirectingEnabled !== false }">
+          <label class="reviewToggleRow">
+            <input
+              :checked="data.visualDirectingEnabled !== false"
+              type="checkbox"
+              class="reviewCheck"
+              @change="emit('mutate', d => { d.visualDirectingEnabled = ($event.target as HTMLInputElement).checked; })"
+            />
+            <strong>视觉感知统筹与写词</strong>
+            <span class="studioTag" :class="data.visualDirectingEnabled !== false ? 'accent' : ''">
+              {{ data.visualDirectingEnabled !== false ? "看图" : "纯文本" }}
+            </span>
+          </label>
+          <span class="mutedText reviewDesc">
+            统筹与编写 H3 视频词时同步附带实际生成的分镜画面，确保动作朝向、景别与镜间衔接更精准（纯文本模型会自动降级）。
+          </span>
+        </div>
+
+        <div class="aiReviewCard" :class="{ active: Boolean(data.videoAiReviewEnabled) }">
+          <label class="reviewToggleRow">
+            <input
+              :checked="Boolean(data.videoAiReviewEnabled)"
+              type="checkbox"
+              class="reviewCheck"
+              @change="emit('mutate', d => { d.videoAiReviewEnabled = ($event.target as HTMLInputElement).checked; })"
+            />
+            <strong>视频抽帧 AI 自动质检</strong>
+            <span class="studioTag" :class="data.videoAiReviewEnabled ? 'accent' : ''">
+              {{ data.videoAiReviewEnabled ? "已开启" : "关闭" }}
+            </span>
+          </label>
+          <span class="mutedText reviewDesc">
+            出片后自动均匀抽 6 帧检查是否静止卡死、崩脸或严重偏题，不达标时自动调词重拍并保留全部拍次可供回选。
+          </span>
+          <div v-if="data.videoAiReviewEnabled" class="retryRow">
+            <span class="mutedText">最多重拍</span>
+            <div class="segmented">
+              <button
+                v-for="n in [1, 2]"
+                :key="n"
+                type="button"
+                :class="{ active: (data.videoAiReviewMaxRetries ?? 1) === n }"
+                @click="emit('mutate', d => { d.videoAiReviewMaxRetries = n; })"
+              >
+                {{ n }} 次
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="data.videoMode !== 'merged'" class="bgmCard">
+          <div class="bgmHead">
+            <strong>拼接音频与全局 BGM</strong>
+            <span v-if="data.bgm" class="studioTag accent">已配乐</span>
+          </div>
+
+          <label class="reviewToggleRow">
+            <input
+              :checked="data.loudnormEnabled !== false"
+              type="checkbox"
+              class="reviewCheck"
+              @change="emit('mutate', d => { d.loudnormEnabled = ($event.target as HTMLInputElement).checked; })"
+            />
+            <span>拼接时自动统一各镜响度（-16 LUFS）</span>
+          </label>
+
+          <div v-if="data.bgm" class="bgmActiveBox">
+            <div class="bgmFileRow">
+              <icon-music :size="14" />
+              <span class="mono bgmFileName" :title="data.bgm.filename">{{ data.bgm.filename }}</span>
+              <button
+                type="button"
+                class="studioBtn btnSm btnIcon btnGhost"
+                title="移除全局 BGM"
+                @click="emit('mutate', d => { d.bgm = null; })"
+              >
+                <icon-x :size="13" />
+              </button>
+            </div>
+            <audio
+              :key="data.bgm.assetId"
+              class="bgmAudioPlayer"
+              controls
+              preload="metadata"
+              :src="mediaPipelineAssetUrl(pipeline.id, data.bgm.assetId)"
+            />
+            <div class="bgmControlRow">
+              <span class="mutedText">配乐音量 {{ Math.round((data.bgm.volume ?? 0.25) * 100) }}%</span>
+              <input
+                type="range"
+                min="0.05"
+                max="0.8"
+                step="0.05"
+                :value="data.bgm.volume ?? 0.25"
+                class="bgmRange"
+                @input="updateBgm({ volume: Number(($event.target as HTMLInputElement).value) })"
+              />
+            </div>
+            <div class="bgmControlRow">
+              <label class="reviewToggleRow">
+                <input
+                  :checked="data.bgm.ducking !== false"
+                  type="checkbox"
+                  class="reviewCheck"
+                  @change="updateBgm({ ducking: ($event.target as HTMLInputElement).checked })"
+                />
+                <span>对白自动闪避压低配乐</span>
+              </label>
+              <label class="fadeOutField" title="成片结尾配乐淡出时长（秒）">
+                <span class="mutedText">淡出</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="8"
+                  step="0.5"
+                  :value="data.bgm.fadeOutSec ?? 1.5"
+                  class="studioInput num fadeOutInput"
+                  @input="updateBgm({ fadeOutSec: Math.min(8, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)) })"
+                />
+                <span class="mutedText">s</span>
+              </label>
+            </div>
+          </div>
+
+          <div v-else class="bgmEmptyRow">
+            <button
+              type="button"
+              class="studioBtn btnSm"
+              :disabled="uploadingBgm"
+              @click="bgmInputRef?.click()"
+            >
+              <icon-upload :size="12" />
+              {{ uploadingBgm ? "上传音频中…" : "上传全局 BGM 音频" }}
+            </button>
+            <span class="mutedText bgmHint">MP3/WAV/M4A，拼接时自动循环与闪避</span>
+          </div>
+
+          <input
+            ref="bgmInputRef"
+            type="file"
+            hidden
+            accept="audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac,audio/aac,.mp3,.wav,.m4a,.ogg,.flac,.aac"
+            @change="handleBgmFileChange"
+          />
+        </div>
 
         <paramsForm
           v-if="h3Schema"
@@ -346,7 +492,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { ApprovalPolicy, PipelineStep, VideoPipelineData, VideoPipelineRecord } from "../../types";
+import { IconMusic, IconUpload, IconX } from "@tabler/icons-vue";
+import { mediaPipelineAssetUrl, studioApi } from "../../api";
+import type { ApprovalPolicy, PipelineBgmConfig, PipelineStep, VideoPipelineData, VideoPipelineRecord } from "../../types";
 import { useStudio } from "../../useStudio";
 import h3ModelStatus from "../h3ModelStatus.vue";
 import paramsForm from "../paramsForm.vue";
@@ -361,8 +509,46 @@ const emit = defineEmits<{
   h3ModelsReady: [ready: boolean];
 }>();
 
-const { bootstrap, scan } = useStudio();
+const { bootstrap, scan, pushToast } = useStudio();
 const showNeg = ref(false);
+const bgmInputRef = ref<HTMLInputElement | null>(null);
+const uploadingBgm = ref(false);
+
+function updateBgm(patch: Partial<PipelineBgmConfig>) {
+  emit("mutate", draft => {
+    if (!draft.bgm) return;
+    draft.bgm = { ...draft.bgm, ...patch };
+  });
+}
+
+async function handleBgmFileChange(e: Event) {
+  const input = e.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || uploadingBgm.value) return;
+  if (file.size > 32 * 1024 * 1024) {
+    pushToast({ kind: "error", text: "单个音频文件不能超过 32 MB" });
+    return;
+  }
+  uploadingBgm.value = true;
+  try {
+    const uploaded = await studioApi.uploadPipelineAsset(props.pipeline.id, file);
+    emit("mutate", draft => {
+      draft.bgm = {
+        assetId: uploaded.assetId,
+        filename: uploaded.filename,
+        volume: draft.bgm?.volume ?? 0.25,
+        ducking: draft.bgm?.ducking ?? true,
+        fadeOutSec: draft.bgm?.fadeOutSec ?? 1.5,
+      };
+    });
+    pushToast({ kind: "success", text: `已绑定全局 BGM：${uploaded.filename}` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    uploadingBgm.value = false;
+  }
+}
 
 const data = computed(() => props.pipeline.data);
 const qwenSchema = computed(() => bootstrap.value?.workflows.qwen);
@@ -489,6 +675,96 @@ const groupedH3Sizes = computed(() => {
     background: var(--studioBgElevated);
     cursor: pointer;
     font-size: 12px;
+  }
+
+  .bgmCard {
+    padding: 10px 11px;
+    border: 1px solid var(--studioBorder);
+    border-radius: var(--studioRadius);
+    background: var(--studioBgElevated);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+
+    .bgmHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+
+    .reviewToggleRow {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+
+    .bgmActiveBox {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 4px;
+      border-top: 1px solid var(--studioBorder);
+
+      .bgmFileRow {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+
+        .bgmFileName {
+          flex: 1;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 11.5px;
+        }
+      }
+
+      .bgmAudioPlayer {
+        width: 100%;
+        height: 30px;
+      }
+
+      .bgmControlRow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+
+        .bgmRange {
+          width: 110px;
+          accent-color: var(--studioAccent);
+        }
+
+        .fadeOutField {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+
+          .fadeOutInput {
+            width: 52px;
+            height: 25px;
+            padding: 0 5px;
+            font-size: 11.5px;
+          }
+        }
+      }
+    }
+
+    .bgmEmptyRow {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      align-items: flex-start;
+
+      .bgmHint {
+        font-size: 11px;
+      }
+    }
   }
 
   .reviewCheck {

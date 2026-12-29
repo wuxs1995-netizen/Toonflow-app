@@ -30,6 +30,16 @@
             </button>
           </div>
           <button
+            v-if="!isFailed && !isVideo && reviewCandidates.length > 1"
+            type="button"
+            class="studioBtn btnSm"
+            title="查看并按需挑选 AI 质检过程产生的图像（可选）"
+            @click="openReviewPicker(batch.id, reviewJob.id)"
+          >
+            <icon-photo :size="13" />
+            质检过程图 ({{ reviewCandidates.length }})
+          </button>
+          <button
             type="button"
             class="studioBtn btnSm"
             :class="{ btnPrimary: showTweak }"
@@ -241,6 +251,7 @@ import {
   IconCheck,
   IconColumns2,
   IconDice,
+  IconPhoto,
   IconPlayerStop,
   IconSparkles,
   IconTool,
@@ -252,9 +263,10 @@ import { formatDuration } from "../naming";
 import type { WorkflowSchema } from "../types";
 import { useStudio } from "../useStudio";
 import paramsForm from "./paramsForm.vue";
+import { getReviewCandidates } from "./pipeline/pipelineHelpers";
 import videoResult from "./videoResult.vue";
 
-const { bootstrap, batches, reviewBatchId, closeReview, controlBatch, pushToast } = useStudio();
+const { bootstrap, batches, reviewBatchId, closeReview, openReviewPicker, controlBatch, pushToast } = useStudio();
 
 function defaultParams(s?: WorkflowSchema): Record<string, boolean | number> {
   if (!s) return {};
@@ -295,6 +307,7 @@ const mediaKind = computed(() => (isVideo.value ? "video" : "image") as "video" 
 const reviewJob = computed(() =>
   batch.value ? (batch.value.items.find(job => job.id === batch.value!.reviewJobId) ?? batch.value.items[0] ?? null) : null,
 );
+const reviewCandidates = computed(() => getReviewCandidates(reviewJob.value?.aiReview));
 const schema = computed(() =>
   batch.value
     ? bootstrap.value?.workflows[batch.value.mode === "refine" || batch.value.mode === "storyboard" ? "qwen" : batch.value.mode]
@@ -335,6 +348,18 @@ watch(
     }
   },
   { immediate: true },
+);
+
+watch(
+  () => [reviewJob.value?.aiReview?.selectedAttempt, reviewJob.value?.finishedAt] as const,
+  () => {
+    if (!reviewJob.value) return;
+    cacheBust.value = Date.now();
+    if (!refining.value) {
+      tweakPrompt.value = reviewJob.value.prompt;
+      tweakNegative.value = reviewJob.value.negative || "";
+    }
+  },
 );
 
 onBeforeUnmount(() => {

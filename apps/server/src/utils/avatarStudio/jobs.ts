@@ -2,7 +2,7 @@ import { mkdir } from "@toonflow/file";
 import { join } from "node:path";
 import { defaultName, outputName, videoName } from "./avatarName";
 import { sizes } from "./config";
-import { resolveFolderDir, resourcePath, trashDirName, validName } from "./resources";
+import { isInternalDir, resolveFolderDir, resourcePath, validName } from "./resources";
 import { textFolder, textJobs } from "./textJobs";
 import type { BatchJobInput, BatchMode, JobReferenceSpec, ScannedFolder } from "./types";
 import { normalizeParams, workflowSchemas } from "./workflows";
@@ -68,7 +68,7 @@ function formatTimestamp(date: Date): string {
 function renderSubfolderName(template: unknown, date: Date): string {
   const raw = typeof template === "string" && template.trim() ? template.trim() : "分镜_{时间}";
   const rendered = raw.replaceAll("{时间}", formatTimestamp(date)).trim();
-  if (!validName(rendered) || rendered === trashDirName || rendered.length > 100) {
+  if (!validName(rendered) || isInternalDir(rendered) || rendered.length > 100) {
     throw Object.assign(new Error("分镜文件夹名称无效，请勿包含路径或特殊符号"), { status: 400 });
   }
   return rendered;

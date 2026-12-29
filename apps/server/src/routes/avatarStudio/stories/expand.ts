@@ -18,7 +18,8 @@ export default router.post(
     characters: z.array(z.object({
       name: z.string().max(64),
       description: z.string().max(300).optional(),
-    })).max(10).optional(),
+      hasImage: z.boolean().optional(),
+    })).max(12).optional(),
     systemPrompt: z.string().max(16000).optional(),
   }),
   async (req, res) => {

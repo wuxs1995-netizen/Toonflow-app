@@ -206,6 +206,16 @@
                     <div class="jobOps">
                       <videoResult v-if="canPreviewJob(job) && batch.mode === 'h3'" variant="download" :root="batch.workspaceRoot" :job="job" />
                       <button
+                        v-if="job.status === 'saved' && getReviewCandidates(job.aiReview).length > 1"
+                        type="button"
+                        class="studioBtn btnSm"
+                        title="查看并按需挑选 AI 质检过程产生的图像（可选）"
+                        @click="openReviewPicker(batch.id, job.id)"
+                      >
+                        <icon-photo :size="12" />
+                        挑选 ({{ getReviewCandidates(job.aiReview).length }})
+                      </button>
+                      <button
                         v-if="job.status === 'pending'"
                         type="button"
                         class="studioBtn btnSm btnGhost"
@@ -348,6 +358,16 @@
                     <div class="jobOps">
                       <videoResult v-if="canPreviewJob(job) && batch.mode === 'h3'" variant="download" :root="batch.workspaceRoot" :job="job" />
                       <button
+                        v-if="job.status === 'saved' && getReviewCandidates(job.aiReview).length > 1"
+                        type="button"
+                        class="studioBtn btnSm"
+                        title="查看并按需挑选 AI 质检过程产生的图像（可选）"
+                        @click="openReviewPicker(batch.id, job.id)"
+                      >
+                        <icon-photo :size="12" />
+                        挑选 ({{ getReviewCandidates(job.aiReview).length }})
+                      </button>
+                      <button
                         v-if="job.status === 'failed' || job.status === 'cancelled'"
                         type="button"
                         class="studioBtn btnSm"
@@ -378,6 +398,7 @@ import {
   IconChevronRight,
   IconCopy,
   IconEye,
+  IconPhoto,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlayerStop,
@@ -386,6 +407,7 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import { mediaBatchAssetUrl, mediaFileUrl, studioApi } from "../api";
+import { getReviewCandidates, getSelectedReviewAttempt } from "../components/pipeline/pipelineHelpers";
 import videoResult from "../components/videoResult.vue";
 import { formatDuration, formatTime } from "../naming";
 import type { BatchJob, BatchRecord } from "../types";
@@ -416,7 +438,7 @@ const jobStatusMap: Record<string, { label: string; cls: string }> = {
   cancelled: { label: "已取消", cls: "" },
 };
 
-const { batches, controlBatch, refreshBatches, openReview, reviewBatchId, openLightbox, pushToast } = useStudio();
+const { batches, controlBatch, refreshBatches, openReview, openReviewPicker, reviewBatchId, openLightbox, pushToast } = useStudio();
 const expanded = ref<Set<string>>(new Set(batches.value.slice(0, 2).map(b => b.id)));
 const video = ref<{ root: string; job: BatchJob } | null>(null);
 
@@ -478,9 +500,12 @@ function aiReviewQueueNote(job: BatchJob): string {
   if (!r) return "";
   if (r.status === "reviewing") return `AI 质检第 ${r.attempts} 轮中…`;
   if (r.status === "retrying") return `AI 调词重绘中 (${r.retries}/${r.maxRetries})：${r.summary || r.reason}`;
-  if (r.status === "passed") return r.retries > 0 ? `AI 重绘 ${r.retries} 次通过：${r.reason}` : `AI 质检通过：${r.reason}`;
-  if (r.status === "exhausted") return `AI 重绘 ${r.retries} 次未达标：${r.reason}`;
-  return `AI 质检异常：${r.error || "已保留原图"}`;
+  const pickedPrefix = r.manualPicked && getSelectedReviewAttempt(r)
+    ? `已手动选用第 ${getSelectedReviewAttempt(r)} 轮 · `
+    : "";
+  if (r.status === "passed") return `${pickedPrefix}${r.retries > 0 ? `AI 重绘 ${r.retries} 次通过：${r.reason}` : `AI 质检通过：${r.reason}`}`;
+  if (r.status === "exhausted") return `${pickedPrefix}AI 重绘 ${r.retries} 次未达标：${r.reason}`;
+  return `${pickedPrefix}AI 质检异常：${r.error || "已保留原图"}`;
 }
 
 function countSaved(batch: BatchRecord): number {
@@ -560,7 +585,7 @@ function openJobLightbox(batch: BatchRecord, job: BatchJob) {
       root: batch.workspaceRoot,
       folder: job.folder,
       filename: job.outputFile,
-      url: mediaFileUrl(batch.workspaceRoot, job.folder, job.outputFile),
+      url: mediaFileUrl(batch.workspaceRoot, job.folder, job.outputFile, job.finishedAt ? String(job.finishedAt) : undefined),
       compareUrl,
       compareLabel,
       label: jobRelPath(job),
@@ -644,7 +669,7 @@ function openJobLightbox(batch: BatchRecord, job: BatchJob) {
   }
 
   .colOps {
-    width: 110px;
+    width: 140px;
   }
 
   .jobPathCell {

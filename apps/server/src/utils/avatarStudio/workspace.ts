@@ -1,6 +1,7 @@
 import { constants, copyFile, lstat, mkdir, readdir, rmdir } from "@toonflow/file";
 import { join } from "node:path";
 import { validatePngName } from "./avatarName";
+import { isInternalDir } from "./resources";
 import { textFolder } from "./textJobs";
 
 export async function ensureDirectory(dir: string) {
@@ -19,7 +20,7 @@ export async function isFile(path: string): Promise<boolean> {
 
 export async function listFolders(root: string): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true });
-  const names = [".", ...entries.filter(entry => entry.isDirectory() && entry.name !== ".studio-trash").map(entry => entry.name)];
+  const names = [".", ...entries.filter(entry => entry.isDirectory() && !isInternalDir(entry.name)).map(entry => entry.name)];
   const available = await Promise.all(names.map(name => isFile(join(root, name, "1.png"))));
   return names.filter((_, index) => available[index])
     .sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));

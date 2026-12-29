@@ -7,6 +7,11 @@ import type { FileStat, InboxData, InboxItem, ScannedFolder } from "./types";
 import { ensureDirectory, nextNumber, prepareFolder } from "./workspace";
 
 export const trashDirName = ".studio-trash";
+export const reviewDirName = ".studio-review";
+
+export function isInternalDir(name: string): boolean {
+  return name === trashDirName || name === reviewDirName;
+}
 const order = new Intl.Collator("zh-CN", { numeric: true });
 const mimeTypes = new Map<string, string>([
   [".png", "image/png"],
@@ -17,6 +22,15 @@ const mimeTypes = new Map<string, string>([
   [".gif", "image/gif"],
 ]);
 
+const audioMimeTypes = new Map<string, string>([
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".m4a", "audio/mp4"],
+  [".aac", "audio/aac"],
+  [".ogg", "audio/ogg"],
+  [".flac", "audio/flac"],
+]);
+
 export function validName(name: unknown): name is string {
   return typeof name === "string" && name.length > 0
     && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(name)
@@ -25,6 +39,11 @@ export function validName(name: unknown): name is string {
 
 export function imageMime(filename: unknown): string | undefined {
   if (validName(filename)) return mimeTypes.get(extname(filename).toLowerCase());
+  return undefined;
+}
+
+export function audioMime(filename: unknown): string | undefined {
+  if (validName(filename)) return audioMimeTypes.get(extname(filename).toLowerCase());
   return undefined;
 }
 
@@ -75,7 +94,7 @@ export async function scanResources(
     const files: string[] = [];
     for (const entry of entries) {
       if (entry.isFile() && imageMime(entry.name)) files.push(entry.name);
-      if (entry.isDirectory() && entry.name !== trashDirName && validName(entry.name)) {
+      if (entry.isDirectory() && !isInternalDir(entry.name) && validName(entry.name)) {
         const child = folder === "." ? entry.name : `${folder}/${entry.name}`;
         await scan(join(dir, entry.name), child);
       }
@@ -117,7 +136,7 @@ export async function resourcePath(
     throw Object.assign(new Error("资源路径或文件名无效"), { status: 400 });
   }
   const parts = folder === "." ? [] : folder.split("/");
-  if (!parts.every(part => part !== trashDirName && validName(part))) {
+  if (!parts.every(part => !isInternalDir(part) && validName(part))) {
     throw Object.assign(new Error("资源目录路径无效"), { status: 400 });
   }
 
@@ -140,7 +159,7 @@ export async function resourcePath(
 export async function resolveFolderDir(root: string, folder: string): Promise<string> {
   if (typeof folder !== "string") throw Object.assign(new Error("资源目录路径无效"), { status: 400 });
   const parts = folder === "." ? [] : folder.split("/");
-  if (!parts.every(part => part !== trashDirName && validName(part))) {
+  if (!parts.every(part => !isInternalDir(part) && validName(part))) {
     throw Object.assign(new Error("资源目录路径无效"), { status: 400 });
   }
   let dir = await checkedRoot(root);
@@ -200,6 +219,33 @@ export async function scanInbox(input: string, db?: StudioDb): Promise<InboxData
 
   items.sort((a, b) => (b.mtimeMs - a.mtimeMs) || order.compare(b.filename, a.filename));
   return { root, next, items };
+}
+
+export async function ensureReviewDir(root: string): Promise<string> {
+  const canonicalRoot = await checkedRoot(root);
+  const reviewDir = join(canonicalRoot, reviewDirName);
+  await ensureDirectory(reviewDir);
+  if (!(await lstat(reviewDir)).isDirectory()) throw Object.assign(new Error("质检候选目录不可用"), { status: 500 });
+  return reviewDir;
+}
+
+export async function reviewImagePath(root: string, filename: string): Promise<string> {
+  if (!imageMime(filename)) {
+    throw Object.assign(new Error("质检候选图文件名无效"), { status: 400 });
+  }
+  const canonicalRoot = await checkedRoot(root);
+  const reviewDir = join(canonicalRoot, reviewDirName);
+  try {
+    if (!(await lstat(reviewDir)).isDirectory()) {
+      throw Object.assign(new Error("质检候选图不存在或已被清理"), { status: 404 });
+    }
+    const file = join(reviewDir, filename);
+    if ((await lstat(file)).isFile() && await realpath(file) === file) return file;
+  } catch (error) {
+    if ((error as { status?: number })?.status) throw error;
+    throw Object.assign(new Error("质检候选图不存在或无法访问"), { status: 404 });
+  }
+  throw Object.assign(new Error("质检候选图必须为普通文件"), { status: 400 });
 }
 
 export async function softDeleteFile(

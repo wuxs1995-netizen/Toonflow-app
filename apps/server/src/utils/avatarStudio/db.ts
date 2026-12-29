@@ -553,7 +553,7 @@ export function openStudioDb(root: string) {
             WHEN 'queued' THEN 5
             ELSE 6
           END,
-          sort_order ASC,
+          CASE WHEN state IN ('completed', 'completed_with_errors', 'cancelled') THEN 0 ELSE sort_order END ASC,
           created_at DESC
         LIMIT ?
       `).all(limit) as Record<string, any>[];
@@ -730,6 +730,25 @@ export function openStudioDb(root: string) {
     },
     deleteJob(jobId: string) {
       db.prepare("DELETE FROM batch_jobs WHERE id = ?").run(jobId);
+    },
+    listFolderJobOutputs(workspaceRoot: string, folder: string): {
+      id: string;
+      outputFile: string;
+      status: string;
+      config: Record<string, unknown>;
+    }[] {
+      const rows = db.prepare(`
+        SELECT j.id, j.output_file, j.status, b.config_json
+        FROM batch_jobs j
+        JOIN batches b ON b.id = j.batch_id
+        WHERE b.workspace_root = ? AND j.folder = ?
+      `).all(workspaceRoot, folder) as { id: string; output_file: string; status: string; config_json: string }[];
+      return rows.map(row => ({
+        id: row.id,
+        outputFile: row.output_file,
+        status: row.status,
+        config: parseJson<Record<string, unknown>>(row.config_json, {}),
+      }));
     },
     reorderBatches(batchIds: string[]) {
       db.exec("BEGIN IMMEDIATE");

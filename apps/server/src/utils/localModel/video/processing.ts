@@ -258,6 +258,35 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
   }
 }
 
+export async function runLocalVideoProcessFile(
+  sourcePath: string,
+  targetPath: string,
+  options: Exclude<VideoModelOptions, { operation: "readSubtitles" }>,
+  onProgress: (completed: number, total: number) => void,
+  signal: AbortSignal,
+) {
+  requireDirectModelAccess();
+  signal.throwIfAborted();
+  const tools = await prepareWorkspaceFfmpeg(signal);
+  const media = await probeSource(tools.ffprobe, sourcePath, signal);
+  signal.throwIfAborted();
+  const temporary = await mkdtemp(join(tmpdir(), "toonflowStudioVideo-"));
+  try {
+    const transparent = options.operation === "portraitMatting" && options.outputMode === "transparent";
+    const staged = join(temporary, transparent ? "result.webm" : "result.mp4");
+    await processVideo(tools.ffmpeg, sourcePath, staged, media, options, onProgress, signal);
+    requireDirectModelAccess();
+    signal.throwIfAborted();
+    await copyFile(staged, targetPath, constants.COPYFILE_EXCL);
+    return {
+      width: options.operation === "upscale" ? media.width * options.scale : media.width,
+      height: options.operation === "upscale" ? media.height * options.scale : media.height,
+    };
+  } finally {
+    await rm(temporary, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function processWorkspaceVideo(root: string, source: string, output: string, options: VideoModelOptions,
   onProgress: (completed: number, total: number) => void, signal: AbortSignal) {
   requireDirectModelAccess();

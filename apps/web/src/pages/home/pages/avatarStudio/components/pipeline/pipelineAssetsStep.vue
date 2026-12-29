@@ -72,7 +72,7 @@
             <div class="pairSlot baseSlot">
               <img
                 v-if="characterFor(look.characterId)?.baseImage"
-                :src="resolveImageSourceUrl(pipeline, characterFor(look.characterId)!.baseImage)"
+                :src="resolveImageSourceUrl(pipeline, characterFor(look.characterId)!.baseImage, String(characterFor(look.characterId)?.imageVersion || ''))"
                 :alt="characterFor(look.characterId)?.name || '基础图'"
               />
               <div v-else class="slotEmpty">
@@ -99,6 +99,12 @@
               />
               <div v-else class="slotEmpty">
                 <span class="studioTag" :class="lookTagClass(look)">{{ lookStatusLabel(look) }}</span>
+                <span
+                  v-if="aiReviewLiveHintText(liveJobFor(look.batchId, look.jobId))"
+                  class="mutedText slotReviewHint"
+                >
+                  {{ aiReviewLiveHintText(liveJobFor(look.batchId, look.jobId)) }}
+                </span>
                 <span v-if="liveJobFor(look.batchId, look.jobId)?.error || look.error" class="errorText slotErr">
                   {{ liveJobFor(look.batchId, look.jobId)?.error || look.error }}
                 </span>
@@ -210,6 +216,40 @@
               </div>
             </template>
 
+            <div
+              v-if="!look.useBaseDirectly && !look.overrideImage && finishedAiReviewJob(look.batchId, look.jobId)"
+              class="assetReviewBar"
+            >
+              <span
+                class="studioTag"
+                :class="finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.status === 'passed' ? 'accent' : 'warn'"
+              >
+                {{ aiReviewBadgeText(finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!) }}
+              </span>
+              <span
+                v-if="finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.manualPicked && getSelectedReviewAttempt(finishedAiReviewJob(look.batchId, look.jobId)!.aiReview)"
+                class="studioTag info"
+              >
+                已选第 {{ getSelectedReviewAttempt(finishedAiReviewJob(look.batchId, look.jobId)!.aiReview) }} 轮
+              </span>
+              <span
+                class="mutedText assetReviewReason"
+                :title="finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.error || finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.reason"
+              >
+                {{ finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.error || finishedAiReviewJob(look.batchId, look.jobId)!.aiReview!.reason }}
+              </span>
+              <button
+                v-if="finishedAiReviewJob(look.batchId, look.jobId)!.status === 'saved' && getReviewCandidates(finishedAiReviewJob(look.batchId, look.jobId)!.aiReview).length > 1"
+                type="button"
+                class="studioBtn btnSm assetReviewPickBtn"
+                title="查看并按需自行挑选 AI 质检过程产生的图像（可选）"
+                @click="openAssetReviewPicker(finishedAiReviewJob(look.batchId, look.jobId)!)"
+              >
+                <icon-photo :size="12" />
+                挑选过程图 ({{ getReviewCandidates(finishedAiReviewJob(look.batchId, look.jobId)!.aiReview).length }})
+              </button>
+            </div>
+
             <div class="assetFootOps">
               <button
                 v-if="!look.useBaseDirectly"
@@ -306,6 +346,12 @@
             />
             <div v-else class="slotEmpty">
               <span class="studioTag" :class="sceneTagClass(scene)">{{ sceneStatusLabel(scene) }}</span>
+              <span
+                v-if="aiReviewLiveHintText(liveJobFor(scene.batchId, scene.jobId))"
+                class="mutedText slotReviewHint"
+              >
+                {{ aiReviewLiveHintText(liveJobFor(scene.batchId, scene.jobId)) }}
+              </span>
               <span v-if="liveJobFor(scene.batchId, scene.jobId)?.error || scene.error" class="errorText slotErr">
                 {{ liveJobFor(scene.batchId, scene.jobId)?.error || scene.error }}
               </span>
@@ -413,6 +459,40 @@
               @input="updateScene(scene.id, { prompt: ($event.target as HTMLTextAreaElement).value })"
             />
 
+            <div
+              v-if="scene.mode === 'qwen' && !scene.overrideImage && finishedAiReviewJob(scene.batchId, scene.jobId)"
+              class="assetReviewBar"
+            >
+              <span
+                class="studioTag"
+                :class="finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.status === 'passed' ? 'accent' : 'warn'"
+              >
+                {{ aiReviewBadgeText(finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!) }}
+              </span>
+              <span
+                v-if="finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.manualPicked && getSelectedReviewAttempt(finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview)"
+                class="studioTag info"
+              >
+                已选第 {{ getSelectedReviewAttempt(finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview) }} 轮
+              </span>
+              <span
+                class="mutedText assetReviewReason"
+                :title="finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.error || finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.reason"
+              >
+                {{ finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.error || finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview!.reason }}
+              </span>
+              <button
+                v-if="finishedAiReviewJob(scene.batchId, scene.jobId)!.status === 'saved' && getReviewCandidates(finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview).length > 1"
+                type="button"
+                class="studioBtn btnSm assetReviewPickBtn"
+                title="查看并按需自行挑选 AI 质检过程产生的图像（可选）"
+                @click="openAssetReviewPicker(finishedAiReviewJob(scene.batchId, scene.jobId)!)"
+              >
+                <icon-photo :size="12" />
+                挑选过程图 ({{ getReviewCandidates(finishedAiReviewJob(scene.batchId, scene.jobId)!.aiReview).length }})
+              </button>
+            </div>
+
             <div class="assetFootOps">
               <button
                 v-if="scene.mode !== 'direct'"
@@ -490,9 +570,13 @@ import type {
 import { useStudio } from "../../useStudio";
 import cachedImage from "../cachedImage.vue";
 import {
+  aiReviewBadgeText,
+  aiReviewLiveHintText,
   describeImageSource,
   findCharacter,
   findLiveJob,
+  getReviewCandidates,
+  getSelectedReviewAttempt,
   isJobActiveStatus,
   isLookEffectiveReady,
   isSceneEffectiveReady,
@@ -532,7 +616,7 @@ const emit = defineEmits<{
   goShots: [];
 }>();
 
-const { openLightbox } = useStudio();
+const { openLightbox, openReviewPicker } = useStudio();
 const data = computed(() => props.pipeline.data);
 const sceneAspectRatio = computed(() => sizesForAspectRatio(data.value.aspectRatio).cssRatio);
 
@@ -560,6 +644,16 @@ function characterFor(charId: string) {
 
 function liveJobFor(batchId: string | null, jobId: string | null): BatchJob | null {
   return findLiveJob(props.batches, batchId, jobId);
+}
+
+function finishedAiReviewJob(batchId: string | null, jobId: string | null): BatchJob | null {
+  const job = liveJobFor(batchId, jobId);
+  if (!job?.aiReview || isJobActiveStatus(job.status)) return null;
+  return job;
+}
+
+function openAssetReviewPicker(job: BatchJob) {
+  openReviewPicker(job.batchId, job.id);
 }
 
 function lookCacheVersion(look: PipelineCharacterLook): string {
@@ -906,6 +1000,10 @@ function openSceneLightbox(scene: PipelineScene) {
           color: var(--studioTextMuted);
           font-size: 11.5px;
 
+          .slotReviewHint {
+            font-size: 11px;
+          }
+
           .slotErr {
             font-size: 11px;
             overflow-wrap: anywhere;
@@ -1023,6 +1121,32 @@ function openSceneLightbox(scene: PipelineScene) {
               display: flex;
               align-items: center;
               gap: 4px;
+            }
+          }
+
+          .assetReviewBar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 7px;
+            border: 1px solid var(--studioBorder);
+            border-radius: var(--studioRadiusSm);
+            background: var(--studioBgSurface);
+            min-width: 0;
+
+            .assetReviewReason {
+              flex: 1;
+              font-size: 11.5px;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+
+            .assetReviewPickBtn {
+              flex-shrink: 0;
+              height: 24px;
+              padding: 0 7px;
+              font-size: 11.5px;
             }
           }
 

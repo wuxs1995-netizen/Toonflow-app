@@ -37,9 +37,15 @@ export interface JobAiReviewAttempt {
   passed: boolean;
   reason: string;
   summary?: string;
+  error?: string;
+  prompt?: string;
+  negative?: string;
   adjustedPrompt?: string;
   adjustedNegative?: string;
   seed?: number | null;
+  imageFile?: string;
+  videoFile?: string;
+  videoFolder?: string;
   createdAt: number;
 }
 
@@ -53,6 +59,8 @@ export interface JobAiReviewResult {
   summary?: string;
   error?: string;
   originalPrompt?: string;
+  selectedAttempt?: number;
+  manualPicked?: boolean;
   history: JobAiReviewAttempt[];
 }
 
@@ -295,6 +303,8 @@ export interface StitchedVideoRecord {
   height: number;
   durationMs: number;
   createdAt: number;
+  postProcessTag?: string;
+  sourceFilename?: string;
 }
 
 export type PipelineAspectRatio = "16:9" | "9:16" | "1:1";
@@ -310,6 +320,13 @@ export interface PipelineCharacter {
   name: string;
   description: string;
   baseImage: PipelineImageSource | null;
+  portraitPrompt?: string;
+  batchId?: string | null;
+  jobId?: string | null;
+  seed?: number | null;
+  imageVersion?: number | null;
+  status?: "idle" | "queued" | "running" | "ready" | "failed";
+  error?: string | null;
 }
 
 export interface PipelineCharacterLook {
@@ -356,12 +373,84 @@ export type ShotRefBinding =
   | { kind: "scene"; sceneId: string }
   | { kind: "image"; source: PipelineImageSource; label?: string };
 
+export type ShotTransitionType = "cut" | "flashWhite" | "fadeBlack" | "dissolve";
+export type ShotFirstFrameMode = "inherit" | "lock" | "free";
+export type PipelineVideoMode = "perShot" | "grouped" | "merged";
+
+export interface PipelineVoiceAnchor {
+  speakerId: string;
+  character: string;
+  voiceStyle: string;
+}
+
+export interface PipelineSceneSoundscape {
+  scene: string;
+  soundscape: string;
+}
+
+export interface PipelineVideoDirecting {
+  pacingSummary: string;
+  musicPolicy: string;
+  voiceAnchors: PipelineVoiceAnchor[];
+  sceneSoundscapes: PipelineSceneSoundscape[];
+  updatedAt: number;
+}
+
+export interface PipelineVideoTake {
+  folder: string;
+  filename: string;
+  batchId?: string | null;
+  jobId?: string | null;
+  createdAt: number;
+  durationMs?: number | null;
+  seed?: number | null;
+}
+
+export interface PipelineBgmConfig {
+  assetId: string;
+  filename: string;
+  volume?: number;
+  ducking?: boolean;
+  fadeOutSec?: number;
+}
+
+export interface PipelineVideoGroup {
+  id: string;
+  name: string;
+  shotIds: string[];
+  durationSec: number;
+  transitionOut?: ShotTransitionType;
+  transitionDurationSec?: number;
+  firstFrameMode?: ShotFirstFrameMode;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  speed?: number;
+  muteAudio?: boolean;
+  h3Prompt: string;
+  h3PromptDurationMs?: number | null;
+  videoBatchId?: string | null;
+  videoJobId?: string | null;
+  videoOutputFolder?: string | null;
+  videoOutputFile?: string | null;
+  videoUpdatedAt?: number | null;
+  videoTakes?: PipelineVideoTake[];
+}
+
 export interface PipelineShot {
   id: string;
   name: string;
   prompt: string;
   videoMotion: string;
   durationSec: number;
+  entryCue?: string;
+  exitCue?: string;
+  transitionOut?: ShotTransitionType;
+  transitionDurationSec?: number;
+  firstFrameMode?: ShotFirstFrameMode;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  speed?: number;
+  muteAudio?: boolean;
   refs: ShotRefBinding[];
   outputFolder: string | null;
   outputFile: string | null;
@@ -375,7 +464,10 @@ export interface PipelineShot {
   h3PromptDurationMs: number | null;
   videoBatchId: string | null;
   videoJobId: string | null;
+  videoOutputFolder?: string | null;
   videoOutputFile: string | null;
+  videoUpdatedAt?: number | null;
+  videoTakes?: PipelineVideoTake[];
   selectedForVideo: boolean;
 }
 
@@ -414,14 +506,21 @@ export interface VideoPipelineData {
   aiReviewMaxRetries: number;
   qwenParams: WorkflowParams;
   kreaParams: WorkflowParams;
-  videoMode: "perShot" | "merged";
+  videoMode: PipelineVideoMode;
   h3Size: string;
   h3SeedText: string;
   h3ApprovalPolicy: ApprovalPolicy;
   h3Params: WorkflowParams;
   autoConcat: boolean;
+  loudnormEnabled?: boolean;
+  bgm?: PipelineBgmConfig | null;
+  visualDirectingEnabled?: boolean;
+  videoAiReviewEnabled?: boolean;
+  videoAiReviewMaxRetries?: number;
   mergedH3Prompt: string;
   mergedH3PromptDurationMs: number | null;
+  videoDirecting?: PipelineVideoDirecting | null;
+  videoGroups?: PipelineVideoGroup[];
   characters: PipelineCharacter[];
   looks: PipelineCharacterLook[];
   scenes: PipelineScene[];

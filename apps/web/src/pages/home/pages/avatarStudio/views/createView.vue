@@ -66,7 +66,7 @@
             </button>
           </div>
 
-          <div class="fieldGroup promptFill">
+          <div class="fieldGroup" :class="{ promptFill: !singleResultBatch }">
             <div class="fieldLabel">
               <span>画面描述</span>
               <span class="mutedText num">{{ singlePrompt.length }} 字</span>
@@ -75,9 +75,192 @@
             <textarea
               v-model="singlePrompt"
               class="studioTextarea singleTextarea"
+              :class="{ compact: Boolean(singleResultBatch) }"
               placeholder="详细描述人物五官比例、发型、神态、姿势、服装、光线与构图…"
             />
           </div>
+
+          <section v-if="singleResultBatch" ref="singleResultRef" class="cardPanel singleResultCard">
+            <div class="singleResultHead">
+              <div class="singleResultMeta">
+                <strong>生成结果</strong>
+                <span class="studioTag" :class="singleBatchStateMeta.cls">{{ singleBatchStateMeta.label }}</span>
+                <span class="mutedText num">
+                  {{ singleSavedCount }}/{{ singleResultBatch.items.length }} 已保存{{ singleFailedCount > 0 ? ` · ${singleFailedCount} 失败` : "" }}
+                </span>
+              </div>
+              <div class="singleResultActions">
+                <button
+                  v-if="isSingleReviewBatch"
+                  type="button"
+                  class="studioBtn btnSm btnWarn"
+                  @click="openReview(singleResultBatch.id)"
+                >
+                  <icon-eye :size="13" />
+                  打开首图审核台
+                </button>
+                <button
+                  v-if="singleSavedCount > 0"
+                  type="button"
+                  class="studioBtn btnSm"
+                  @click="setTab('inbox')"
+                >
+                  <icon-inbox :size="13" />
+                  前往收件箱
+                </button>
+              </div>
+            </div>
+
+            <div v-if="isSingleBatchActive" class="singleProgressBox">
+              <div class="progressTrack">
+                <div
+                  class="progressFill"
+                  :class="{ warn: isSingleReviewBatch, danger: singleResultBatch.state === 'first_failed' }"
+                  :style="{ width: `${singleBatchPercent}%` }"
+                />
+              </div>
+              <span class="mutedText num singleProgressText">{{ singleProgressHint }}</span>
+            </div>
+
+            <div v-if="singleResultBatch.items.length === 1" class="singleResultSolo">
+              <template v-for="job in singleResultBatch.items" :key="job.id">
+                <div class="soloPreviewStage">
+                  <template v-if="job.status === 'saved' && job.folder">
+                    <img
+                      v-if="!brokenJobKeys.has(jobVersionKey(job))"
+                      :src="jobImageUrl(singleResultBatch, job)"
+                      :alt="job.outputFile"
+                      class="soloPreviewImg"
+                      @click="openSingleResultLightbox(job.id)"
+                      @error="markJobBroken(job)"
+                    />
+                    <div v-else class="singleStatusPlaceholder">
+                      <strong>图片文件已移动或删除</strong>
+                      <span class="mutedText mono">{{ job.folder }}/{{ job.outputFile }}</span>
+                    </div>
+                  </template>
+
+                  <template v-else-if="job.status === 'failed' || job.status === 'cancelled'">
+                    <div class="singleStatusPlaceholder">
+                      <strong class="errorText">{{ job.status === "failed" ? "生成失败" : "任务已取消" }}</strong>
+                      <span v-if="job.error" class="errorText mono singleErrorMsg">{{ job.error }}</span>
+                      <button
+                        type="button"
+                        class="studioBtn btnSm btnPrimary"
+                        :disabled="retryingJobId === job.id"
+                        @click="retrySingleJob(singleResultBatch.id, job.id)"
+                      >
+                        <icon-rotate :size="13" />
+                        {{ retryingJobId === job.id ? "正在重试…" : "重新生成" }}
+                      </button>
+                    </div>
+                  </template>
+
+                  <template v-else-if="isJobLivePreview(job)">
+                    <img
+                      :src="liveProgress.previewDataUrl!"
+                      alt="采样实时预览"
+                      class="soloPreviewImg liveSamplingImg"
+                    />
+                    <span class="compareTag livePreviewBadge num">
+                      {{ liveProgress.maxSteps > 0 ? `采样预览 · ${liveProgress.step}/${liveProgress.maxSteps}` : "采样预览" }}
+                    </span>
+                  </template>
+
+                  <div v-else class="singleStatusPlaceholder">
+                    <span class="studioTag" :class="jobStatusMeta(job.status).cls">{{ jobStatusMeta(job.status).label }}</span>
+                    <span class="mutedText num">{{ singleJobStepText(job) }}</span>
+                  </div>
+                </div>
+
+                <div class="soloFootBar">
+                  <div class="soloFootInfo">
+                    <span class="mono soloFileName" :title="`${job.folder || textFolder}/${job.outputFile}`">
+                      {{ job.outputFile }}
+                    </span>
+                    <span class="mutedText mono num">
+                      {{ job.width }}×{{ job.height }}{{ job.seed !== null ? ` · seed ${job.seed}` : "" }}{{ job.durationMs ? ` · ${formatDuration(job.durationMs)}` : "" }}
+                    </span>
+                  </div>
+                  <button
+                    v-if="job.status === 'saved' && job.folder && !brokenJobKeys.has(jobVersionKey(job))"
+                    type="button"
+                    class="studioBtn btnSm"
+                    @click="openSingleResultLightbox(job.id)"
+                  >
+                    <icon-eye :size="13" />
+                    查看大图
+                  </button>
+                </div>
+              </template>
+            </div>
+
+            <div v-else class="singleResultGrid">
+              <article v-for="(job, idx) in singleResultBatch.items" :key="job.id" class="singleResultTile">
+                <div
+                  class="tileThumbWrap"
+                  :class="{ clickable: job.status === 'saved' && Boolean(job.folder) && !brokenJobKeys.has(jobVersionKey(job)) }"
+                  @click="job.status === 'saved' && job.folder && !brokenJobKeys.has(jobVersionKey(job)) && openSingleResultLightbox(job.id)"
+                >
+                  <template v-if="job.status === 'saved' && job.folder">
+                    <img
+                      v-if="!brokenJobKeys.has(jobVersionKey(job))"
+                      :src="jobImageUrl(singleResultBatch, job)"
+                      :alt="job.outputFile"
+                      class="tileImg"
+                      loading="lazy"
+                      decoding="async"
+                      @error="markJobBroken(job)"
+                    />
+                    <div v-else class="tilePlaceholder">
+                      <span class="mutedText">文件已移动或删除</span>
+                    </div>
+                  </template>
+
+                  <template v-else-if="job.status === 'failed' || job.status === 'cancelled'">
+                    <div class="tilePlaceholder">
+                      <span class="studioTag danger">{{ job.status === "failed" ? "失败" : "已取消" }}</span>
+                      <span v-if="job.error" class="errorText tileErrorMsg" :title="job.error">{{ job.error }}</span>
+                      <button
+                        type="button"
+                        class="studioBtn btnSm"
+                        :disabled="retryingJobId === job.id"
+                        @click.stop="retrySingleJob(singleResultBatch.id, job.id)"
+                      >
+                        <icon-rotate :size="12" />
+                        重试
+                      </button>
+                    </div>
+                  </template>
+
+                  <template v-else-if="isJobLivePreview(job)">
+                    <img
+                      :src="liveProgress.previewDataUrl!"
+                      alt="采样实时预览"
+                      class="tileImg liveSamplingImg"
+                    />
+                    <span v-if="liveProgress.maxSteps > 0" class="compareTag livePreviewBadge num">
+                      {{ liveProgress.step }}/{{ liveProgress.maxSteps }}
+                    </span>
+                  </template>
+
+                  <div v-else class="tilePlaceholder">
+                    <span class="studioTag" :class="jobStatusMeta(job.status).cls">{{ jobStatusMeta(job.status).label }}</span>
+                    <span v-if="singleJobStepText(job)" class="mutedText num">{{ singleJobStepText(job) }}</span>
+                  </div>
+
+                  <span class="compareTag tileSeqBadge num">#{{ idx + 1 }}</span>
+                </div>
+
+                <div class="tileFoot">
+                  <span class="mono tileFilename" :title="job.outputFile">{{ job.outputFile }}</span>
+                  <span class="mutedText mono num">
+                    {{ job.seed !== null ? `seed ${job.seed}` : `${job.width}×${job.height}` }}{{ job.durationMs ? ` · ${formatDuration(job.durationMs)}` : "" }}
+                  </span>
+                </div>
+              </article>
+            </div>
+          </section>
         </template>
 
         <template v-if="subTab === 'batch'">
@@ -347,43 +530,81 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
   IconDeviceFloppy,
+  IconEye,
   IconFileCode,
   IconFileUpload,
+  IconInbox,
   IconList,
   IconPlayerPlay,
   IconPlayerStop,
   IconPlus,
+  IconRotate,
   IconSparkles,
   IconTrash,
   IconWand,
 } from "@tabler/icons-vue";
-import { studioApi } from "../api";
+import { mediaFileUrl, studioApi } from "../api";
 import paramsForm from "../components/paramsForm.vue";
 import promptGenerator from "../components/promptGenerator.vue";
 import {
   defaultKreaName,
+  formatDuration,
   parseRawBatchInput,
   previewOutputName,
   serializeBatchRows,
   textFolder,
   type KreaEntryRow,
 } from "../naming";
-import type { ApprovalPolicy, WorkflowSchema } from "../types";
+import type { ApprovalPolicy, BatchJob, BatchRecord, LightboxItem, WorkflowSchema } from "../types";
 import { useStudio } from "../useStudio";
 
 type CreateSubTab = "single" | "batch" | "draft";
+
+const lastSingleBatchStorageKey = "avatarStudio.krea.lastSingleBatch";
+
+const singleBatchStateMap: Record<string, { label: string; cls: string }> = {
+  queued: { label: "排队中", cls: "info" },
+  running: { label: "生成中", cls: "accent" },
+  pausing: { label: "等待暂停", cls: "warn" },
+  paused: { label: "已暂停", cls: "warn" },
+  awaiting_review: { label: "待审核首图", cls: "warn" },
+  first_failed: { label: "首张失败", cls: "danger" },
+  completed: { label: "已完成", cls: "accent" },
+  completed_with_errors: { label: "完成(含失败)", cls: "warn" },
+  cancelled: { label: "已取消", cls: "" },
+};
+
+const singleJobStatusMap: Record<string, { label: string; cls: string }> = {
+  pending: { label: "等待中", cls: "" },
+  running: { label: "准备中", cls: "info" },
+  uploading: { label: "上传参考图", cls: "info" },
+  queued_comfy: { label: "ComfyUI 生成中", cls: "info" },
+  downloading: { label: "下载保存中", cls: "info" },
+  reviewing: { label: "AI 质检中", cls: "info" },
+  saved: { label: "已保存", cls: "accent" },
+  failed: { label: "失败", cls: "danger" },
+  skipped: { label: "已跳过", cls: "" },
+  cancelled: { label: "已取消", cls: "" },
+};
 
 const {
   bootstrap,
   scan,
   currentRoot,
+  inbox,
+  batches,
+  liveProgress,
   recipes,
   setRecipes,
   enqueueBatch,
+  controlBatch,
+  openLightbox,
+  openReview,
+  setTab,
   draftStream,
   startAiDraft,
   cancelAiDraft,
@@ -425,6 +646,196 @@ const variations = ref(1);
 const approvalPolicy = ref<ApprovalPolicy>(bootstrap.value?.defaultApprovalPolicy || "first");
 const params = ref<Record<string, boolean | number>>(defaultParams(schema.value));
 const submitting = ref(false);
+const trackedSingleBatchId = ref<string | null>(null);
+const lastSubmittedSingleBatch = ref<BatchRecord | null>(null);
+const brokenJobKeys = ref<Set<string>>(new Set());
+const retryingJobId = ref<string | null>(null);
+const singleResultRef = ref<HTMLElement | null>(null);
+
+function readStoredSingleBatch(root: string): string | null {
+  if (!root) return null;
+  try {
+    const raw = localStorage.getItem(lastSingleBatchStorageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { root?: string; batchId?: string };
+    return parsed.root === root && typeof parsed.batchId === "string" ? parsed.batchId : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSingleBatch(root: string, batchId: string) {
+  if (!root || !batchId) return;
+  try {
+    localStorage.setItem(lastSingleBatchStorageKey, JSON.stringify({ root, batchId }));
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+function isSingleKreaBatch(batch: BatchRecord, root: string): boolean {
+  if (batch.mode !== "krea" || batch.workspaceRoot !== root || batch.config.replaceOriginal) return false;
+  if (!batch.items.length || !batch.items.every(j => j.folder === textFolder)) return false;
+  return new Set(batch.items.map(j => j.prompt)).size === 1;
+}
+
+watch(currentRoot, root => {
+  trackedSingleBatchId.value = readStoredSingleBatch(root);
+  if (lastSubmittedSingleBatch.value?.workspaceRoot !== root) {
+    lastSubmittedSingleBatch.value = null;
+  }
+  brokenJobKeys.value = new Set();
+}, { immediate: true });
+
+watch(batches, list => {
+  if (lastSubmittedSingleBatch.value && list.some(b => b.id === lastSubmittedSingleBatch.value!.id)) {
+    lastSubmittedSingleBatch.value = null;
+  }
+});
+
+watch(inbox, () => {
+  if (brokenJobKeys.value.size) brokenJobKeys.value = new Set();
+});
+
+const singleResultBatch = computed<BatchRecord | null>(() => {
+  const root = currentRoot.value;
+  if (!root) return null;
+  const trackedId = trackedSingleBatchId.value;
+  if (trackedId) {
+    const tracked = batches.value.find(b => b.id === trackedId && b.workspaceRoot === root);
+    if (tracked) return tracked;
+    if (lastSubmittedSingleBatch.value?.id === trackedId && lastSubmittedSingleBatch.value.workspaceRoot === root) {
+      return lastSubmittedSingleBatch.value;
+    }
+  }
+  let latest: BatchRecord | null = null;
+  for (const batch of batches.value) {
+    if (!isSingleKreaBatch(batch, root)) continue;
+    if (!latest || batch.createdAt > latest.createdAt) latest = batch;
+  }
+  return latest;
+});
+
+const singleSavedJobs = computed(() =>
+  singleResultBatch.value?.items.filter(j => j.status === "saved" && Boolean(j.folder)) ?? [],
+);
+const singleSavedCount = computed(() => singleSavedJobs.value.length);
+const singleFailedCount = computed(() =>
+  singleResultBatch.value?.items.filter(j => j.status === "failed").length ?? 0,
+);
+const isSingleReviewBatch = computed(() =>
+  Boolean(singleResultBatch.value && ["awaiting_review", "first_failed"].includes(singleResultBatch.value.state)),
+);
+const isSingleBatchActive = computed(() =>
+  Boolean(singleResultBatch.value && ["queued", "running", "pausing", "paused", "awaiting_review", "first_failed"].includes(singleResultBatch.value.state)),
+);
+const singleBatchStateMeta = computed(() => {
+  const state = singleResultBatch.value?.state ?? "";
+  return singleBatchStateMap[state] || { label: state, cls: "" };
+});
+const singleBatchPercent = computed(() => {
+  const batch = singleResultBatch.value;
+  if (!batch?.items.length) return 0;
+  let completed = singleSavedCount.value + singleFailedCount.value;
+  const activeJob = batch.items.find(j => j.comfyPromptId && j.comfyPromptId === liveProgress.value.promptId);
+  if (activeJob && liveProgress.value.maxSteps > 0) {
+    completed += Math.min(1, liveProgress.value.step / liveProgress.value.maxSteps);
+  }
+  return Math.min(100, Math.round((completed / batch.items.length) * 100));
+});
+const singleProgressHint = computed(() => {
+  const batch = singleResultBatch.value;
+  if (!batch) return "";
+  if (batch.state === "queued") return "已加入队列，等待开始生成…";
+  if (batch.state === "paused") return "批次已暂停，可在底部状态栏或队列页恢复";
+  if (batch.state === "awaiting_review") return "首图已生成，请审核确认后继续剩余张数";
+  if (batch.state === "first_failed") return "首张生成失败，可点击重试或打开审核台调整参数";
+  const activeJob = batch.items.find(j => ["running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(j.status));
+  if (activeJob && activeJob.comfyPromptId && liveProgress.value.promptId === activeJob.comfyPromptId && liveProgress.value.maxSteps > 0) {
+    return `节点 #${liveProgress.value.node || "-"} · 步数 ${liveProgress.value.step}/${liveProgress.value.maxSteps}`;
+  }
+  return activeJob ? jobStatusMeta(activeJob.status).label : "正在执行…";
+});
+
+function jobStatusMeta(status: string) {
+  return singleJobStatusMap[status] || { label: status, cls: "" };
+}
+
+function jobVersionKey(job: BatchJob): string {
+  return `${job.id}:${job.finishedAt ?? 0}:${job.outputFile}`;
+}
+
+function jobImageUrl(batch: BatchRecord, job: BatchJob): string {
+  return mediaFileUrl(
+    batch.workspaceRoot,
+    job.folder || textFolder,
+    job.outputFile,
+    job.finishedAt ? String(job.finishedAt) : undefined,
+  );
+}
+
+function markJobBroken(job: BatchJob) {
+  const key = jobVersionKey(job);
+  if (brokenJobKeys.value.has(key)) return;
+  const next = new Set(brokenJobKeys.value);
+  next.add(key);
+  brokenJobKeys.value = next;
+}
+
+function isJobLivePreview(job: BatchJob): boolean {
+  return Boolean(
+    job.comfyPromptId
+    && liveProgress.value.promptId === job.comfyPromptId
+    && liveProgress.value.previewDataUrl,
+  );
+}
+
+function singleJobStepText(job: BatchJob): string {
+  if (job.comfyPromptId && liveProgress.value.promptId === job.comfyPromptId && liveProgress.value.maxSteps > 0) {
+    return `节点 #${liveProgress.value.node || "-"} · 步数 ${liveProgress.value.step}/${liveProgress.value.maxSteps}`;
+  }
+  return job.status === "pending" ? "排队等待 ComfyUI 执行…" : "正在生成图片，完成后将直接显示在此处…";
+}
+
+function openSingleResultLightbox(jobId: string) {
+  const batch = singleResultBatch.value;
+  if (!batch) return;
+  const inboxMap = new Map(
+    (inbox.value?.root === batch.workspaceRoot ? inbox.value.items : []).map(item => [item.filename.toLowerCase(), item]),
+  );
+  const validJobs = singleSavedJobs.value.filter(job => !brokenJobKeys.value.has(jobVersionKey(job)));
+  const index = validJobs.findIndex(job => job.id === jobId);
+  if (index < 0) return;
+  const lbItems: LightboxItem[] = validJobs.map(job => {
+    const folder = job.folder || textFolder;
+    const inboxItem = folder === textFolder ? inboxMap.get(job.outputFile.toLowerCase()) : undefined;
+    return {
+      id: job.id,
+      root: batch.workspaceRoot,
+      folder,
+      filename: job.outputFile,
+      url: jobImageUrl(batch, job),
+      label: `${folder} / ${job.outputFile}`,
+      rating: inboxItem?.rating,
+      promotedFolder: inboxItem?.promotedFolder,
+      canRate: true,
+      canDelete: true,
+    };
+  });
+  openLightbox(lbItems, index);
+}
+
+async function retrySingleJob(batchId: string, jobId: string) {
+  retryingJobId.value = jobId;
+  try {
+    await controlBatch(batchId, "retry-job", { jobId });
+    pushToast({ kind: "info", text: "已重新加入执行队列" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    retryingJobId.value = null;
+  }
+}
 
 const rawPlaceholder = `每行输入一条提示词，或粘贴 JSON 数组：\n\n["提示词1", {"prompt": "提示词2", "width": 1024, "height": 1536, "seed": 42}]`;
 
@@ -711,9 +1122,10 @@ async function handleStartDraft() {
 
 async function handleSubmitKrea() {
   if (!parsedJobs.value.ok || !parsedJobs.value.items.length) return;
+  const isSingleMode = subTab.value === "single";
   submitting.value = true;
   try {
-    await enqueueBatch({
+    const batch = await enqueueBatch({
       mode: "krea",
       resourceId: scan.value?.id,
       root: currentRoot.value,
@@ -726,6 +1138,14 @@ async function handleSubmitKrea() {
       approvalPolicy: approvalPolicy.value,
       params: params.value,
     });
+    if (isSingleMode) {
+      trackedSingleBatchId.value = batch.id;
+      lastSubmittedSingleBatch.value = batches.value.some(b => b.id === batch.id) ? null : batch;
+      writeStoredSingleBatch(batch.workspaceRoot, batch.id);
+      void nextTick(() => {
+        singleResultRef.value?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
     pushToast({ kind: "success", text: `已将 ${parsedJobs.value.items.length * variations.value} 张 Krea2 任务加入队列` });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
@@ -761,6 +1181,198 @@ async function handleSubmitKrea() {
   min-height: 340px;
   font-size: 14px;
   line-height: 1.8;
+
+  &.compact {
+    min-height: 148px;
+  }
+}
+
+.singleResultCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  .singleResultHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+
+    .singleResultMeta,
+    .singleResultActions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+  }
+
+  .singleProgressBox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    .singleProgressText {
+      font-size: 12px;
+    }
+  }
+
+  .singleResultSolo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    .soloPreviewStage {
+      position: relative;
+      min-height: 240px;
+      max-height: 480px;
+      border-radius: var(--studioRadius);
+      border: 1px solid var(--studioBorder);
+      background: var(--studioBgImage);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+
+      .soloPreviewImg {
+        max-width: 100%;
+        max-height: 460px;
+        object-fit: contain;
+        display: block;
+        cursor: zoom-in;
+
+        &.liveSamplingImg {
+          cursor: default;
+        }
+      }
+
+      .livePreviewBadge {
+        left: 10px;
+        top: 10px;
+      }
+
+      .singleStatusPlaceholder {
+        padding: 32px 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        text-align: center;
+
+        .singleErrorMsg {
+          max-width: 560px;
+          font-size: 12px;
+          overflow-wrap: anywhere;
+        }
+      }
+    }
+
+    .soloFootBar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+
+      .soloFootInfo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex-wrap: wrap;
+        font-size: 12px;
+
+        .soloFileName {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+    }
+  }
+
+  .singleResultGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+
+    .singleResultTile {
+      border-radius: var(--studioRadius);
+      border: 1px solid var(--studioBorder);
+      background: var(--studioBgElevated);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+
+      .tileThumbWrap {
+        position: relative;
+        aspect-ratio: 1 / 1;
+        background: var(--studioBgImage);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+
+        &.clickable {
+          cursor: zoom-in;
+        }
+
+        .tileImg {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+        }
+
+        .tileSeqBadge {
+          left: 8px;
+          top: 8px;
+        }
+
+        .livePreviewBadge {
+          left: auto;
+          right: 8px;
+          top: 8px;
+        }
+
+        .tilePlaceholder {
+          padding: 14px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          text-align: center;
+          font-size: 12px;
+
+          .tileErrorMsg {
+            font-size: 11.5px;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            overflow-wrap: anywhere;
+          }
+        }
+      }
+
+      .tileFoot {
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        font-size: 11.5px;
+
+        .tileFilename {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+    }
+  }
 }
 
 .rawTextarea {

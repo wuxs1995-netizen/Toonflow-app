@@ -143,7 +143,7 @@ function systemPrompt() {
     return [
       `为 MiniMax H3（Seed Hunter v3.6）图生视频编写 ${seconds} 秒的单镜头结构化提示词。`,
       "直接输出完整 H3 提示词正文，以 subject_definitions: 开头，不加 JSON 外壳、解释或 Markdown 代码块。",
-      "严格按 6 个英文段落键名顺序组织：subject_definitions（定义 <Subject 1> 为 <Picture 1> 中的人物并简述可见特征）、summary（以 [reference generation] 开头）、retention_analysis（<Picture 1>: fully_preserved 保持外貌服装与画风）、detailed_description（以 [Shot 1]: 开头，描写起始景别、连贯动作、运镜、用 At 00:xx.xxx 标记节点且不超过总时长；非静音场景可结合剧情用 (S1)：<d>[Chinese] 台词内容</d> 或 (S1)：<d>[English] dialogue</d> 加入简短对白，语气音色写在 <d></d> 外，每镜最多一句且不超过约 5 字/秒，说完接收尾动作并写嘴唇闭合；无对白写“无台词，嘴唇全程闭合”）、overall_soundscape（环境与动作音效）、non_diegetic_music（无则 N/A）。",
+      "严格按 6 个英文段落键名顺序组织，且除 <d>[Chinese] 台词内容</d> 标签内的中文台词外，6 段正文必须全部使用自然英文书写（严禁在 <d> 前面、</d> 后面或标签外任何位置出现中文字符或中文全角标点，防止视频模型把标签外中文误识别为对白）：subject_definitions（定义 <Subject 1> 为 <Picture 1> 中的人物并简述可见特征）、summary（以 [reference generation] 开头）、retention_analysis（<Picture 1>: fully_preserved 保持外貌服装与画风）、detailed_description（以 [Shot 1]: 开头，描写起始景别、连贯动作、运镜、用 At 00:xx.xxx 标记节点且不超过总时长；非静音场景可结合剧情用 (S1): <d>[Chinese] 台词内容</d> 或 (S1): <d>[English] dialogue</d> 加入简短对白，每镜最多一句且不超过约 5 字/秒，<d> 前后的音色语气与收尾闭唇全部用英文，如 speaks softly in a warm female voice (S1): <d>[Chinese] 台词内容</d> After speaking, <Subject 1> lowers her gaze and closes her lips tightly, with no further speech.；无对白写 No dialogue, lips remain closed throughout.）、overall_soundscape（用英文写环境与动作音效）、non_diegetic_music（无则 N/A，有则用英文描述）。",
     ].join("");
   }
   return `把用户的创作描述改写成一条可直接交给 AI 执行的提示词，不执行任务本身。根据任务补充必要的细节、限制和输出要求。图像或视频描述应具体呈现主体、环境、构图、光线和风格。${format}`;

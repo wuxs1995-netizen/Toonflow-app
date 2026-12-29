@@ -72,6 +72,15 @@
           </div>
         </div>
       </div>
+
+      <videoPostProcessBar
+        v-if="activeTheaterItem && activeTheaterItem.playable.folder"
+        :root="story.workspaceRoot"
+        :folder="activeTheaterItem.playable.folder"
+        :filename="activeTheaterItem.filename"
+        :storyId="story.id"
+        @processed="payload => { selectedTheaterKey = `compiled:${payload.processed.id}`; }"
+      />
     </section>
 
     <div class="storyMainGrid">
@@ -268,7 +277,7 @@
 
         <section
           class="cardPanel storyCard charDropCard"
-          :class="{ dropActive: charDragOver }"
+          :class="{ dropActive: charDragOver && !dropTargetCharId }"
           @dragover="onCharDragOver"
           @dragleave="onCharDragLeave"
           @drop="onCharDrop"
@@ -278,8 +287,33 @@
               <icon-users :size="15" />
               <strong>全剧基础人物（跨集共用）</strong>
               <span class="studioTag info num">{{ data.characters.length }} 人</span>
+              <span v-if="pendingCharacters.length > 0" class="studioTag warn num">
+                待配图 {{ pendingCharacters.length }}
+              </span>
+              <span v-else-if="data.characters.length > 0" class="studioTag accent">
+                全部就绪
+              </span>
             </div>
             <div class="headActions">
+              <button
+                v-if="pendingGeneratableCount > 0"
+                type="button"
+                class="studioBtn btnSm btnPrimary"
+                :disabled="generatingCharacters || hasAllPendingRunning"
+                title="使用 Krea2 文生图一键生成全部未配图的基础人物"
+                @click="emit('generateAllStoryCharacters')"
+              >
+                <icon-sparkles :size="12" />
+                {{ generatingCharacters ? "提交中…" : `一键生成占位人物 (${pendingGeneratableCount})` }}
+              </button>
+              <button
+                type="button"
+                class="studioBtn btnSm"
+                @click="addPlaceholderChar"
+              >
+                <icon-plus :size="12" />
+                新增占位
+              </button>
               <button
                 type="button"
                 class="studioBtn btnSm"
@@ -303,20 +337,43 @@
 
           <div v-if="!data.characters.length" class="emptySmallBox">
             <span class="mutedText">
-              {{ charDragOver ? "松开鼠标添加为全剧基础人物" : "可拖拽或选择 1 至多位角色图，全剧所有剧集都会自动继承这些人物设定。" }}
+              {{ charDragOver
+                ? "松开鼠标添加为全剧基础人物"
+                : "AI 拓展故事时会自动决定全剧需要几位基础人物并占位；之后可逐个生成，或直接选用人物库中的已有角色。也可先在此预设已有人物。" }}
             </span>
           </div>
 
           <div v-else class="charList">
-            <article v-for="(char, idx) in data.characters" :key="char.id" class="charRow">
-              <div class="charMiniThumb">
+            <article
+              v-for="(char, idx) in data.characters"
+              :key="char.id"
+              class="charRow"
+              :class="{
+                placeholder: !char.baseImage,
+                running: isCharRunning(char),
+                failed: char.status === 'failed' && !char.baseImage,
+                dropCardActive: dropTargetCharId === char.id,
+              }"
+              @dragover.stop="onRowDragOver(char.id, $event)"
+              @dragleave.stop="onRowDragLeave(char.id, $event)"
+              @drop.stop="onRowDrop(char.id, $event)"
+            >
+              <div
+                class="charMiniThumb"
+                :class="{ clickable: Boolean(char.baseImage) }"
+                @click="char.baseImage && openAssetLightbox(char.baseImage, `基础人物 · ${char.name || `角色 ${idx + 1}`}`, char.imageVersion || undefined)"
+              >
                 <img
                   v-if="char.baseImage"
-                  :src="resolveImageSourceUrl(story, char.baseImage)"
+                  :src="resolveImageSourceUrl(story, char.baseImage, String(char.imageVersion || ''))"
                   :alt="char.name"
                 />
-                <icon-user v-else :size="18" class="mutedIcon" />
+                <div v-else class="thumbPlaceholder">
+                  <icon-user :size="18" class="mutedIcon" />
+                  <span class="thumbStatusText">{{ charThumbHint(char) }}</span>
+                </div>
                 <span class="num idxTag">{{ idx + 1 }}</span>
+                <span v-if="char.baseImage && isCharRunning(char)" class="thumbRunningMask">重绘中</span>
               </div>
               <div class="charFields">
                 <div class="charTopLine">
@@ -327,13 +384,28 @@
                     placeholder="角色名"
                     @input="updateChar(char.id, 'name', ($event.target as HTMLInputElement).value)"
                   />
+                  <span v-if="charStatusBadge(char)" class="studioTag" :class="charStatusBadge(char)!.cls">
+                    {{ charStatusBadge(char)!.label }}
+                  </span>
+                  <button
+                    type="button"
+                    class="studioBtn btnSm"
+                    :class="{ btnPrimary: !char.baseImage }"
+                    :disabled="generatingCharacters || isCharRunning(char) || !char.portraitPrompt?.trim()"
+                    :title="char.portraitPrompt?.trim() ? '使用 Krea2 文生图生成该基础人物肖像' : '请先在下方填写基础肖像提示词'"
+                    @click="emit('generateStoryCharacter', char.id)"
+                  >
+                    <icon-wand :size="12" />
+                    {{ isCharRunning(char) ? "生成中" : char.baseImage ? "重新生成" : "生成人物" }}
+                  </button>
                   <button
                     type="button"
                     class="studioBtn btnSm btnGhost"
                     :disabled="uploading"
+                    title="从当前人物库或 Toonflow 素材库选择已有人物"
                     @click="emit('pickStoryCharacter', char.id)"
                   >
-                    换库图
+                    {{ char.baseImage ? "换库图" : "库中选用" }}
                   </button>
                   <button
                     type="button"
@@ -341,7 +413,16 @@
                     :disabled="uploading"
                     @click="emit('uploadStoryCharacter', char.id)"
                   >
-                    换本地
+                    {{ char.baseImage ? "换本地" : "上传图" }}
+                  </button>
+                  <button
+                    v-if="char.baseImage"
+                    type="button"
+                    class="studioBtn btnSm btnGhost"
+                    :title="isPromptExpanded(char) ? '收起人像生成提示词' : '编辑人像生成提示词'"
+                    @click="togglePromptEditor(char.id)"
+                  >
+                    {{ isPromptExpanded(char) ? "收起词" : "人像词" }}
                   </button>
                   <button
                     type="button"
@@ -356,9 +437,21 @@
                   :value="char.description"
                   class="studioInput charDescInput"
                   maxlength="200"
-                  placeholder="可选：性格、身份或外貌备注（AI 规划剧集与换装时会参考）"
+                  placeholder="可选：年龄、身份、性格或外貌特征（AI 规划剧集与换装时会参考）"
                   @input="updateChar(char.id, 'description', ($event.target as HTMLInputElement).value)"
                 />
+                <textarea
+                  v-if="isPromptExpanded(char)"
+                  :value="char.portraitPrompt || ''"
+                  class="studioTextarea charPromptInput"
+                  rows="2"
+                  maxlength="1600"
+                  placeholder="Krea2 基础人物肖像生成提示词（生成故事时自动给出，可直接点「生成人物」或改写后生成；若从人物库选用则无需生成）"
+                  @input="updateChar(char.id, 'portraitPrompt', ($event.target as HTMLTextAreaElement).value)"
+                />
+                <span v-if="charErrorText(char)" class="errorText charErrorText">
+                  {{ charErrorText(char) }}
+                </span>
               </div>
             </article>
           </div>
@@ -637,6 +730,7 @@ import type {
   BatchRecord,
   LightboxItem,
   PipelineAspectRatio,
+  PipelineCharacter,
   PipelineImageSource,
   StoryEpisodeItem,
   VideoPipelineRecord,
@@ -645,9 +739,13 @@ import type {
 } from "../../types";
 import { useStudio } from "../../useStudio";
 import videoResult, { type VideoPlayable } from "../videoResult.vue";
+import videoPostProcessBar from "./videoPostProcessBar.vue";
 import {
   findEpisodeBestVideo,
+  findLiveJob,
+  isJobActiveStatus,
   isShotEffectiveReady,
+  jobPhaseText,
   makePipelineId,
   resolveImageSourceUrl,
 } from "./pipelineHelpers";
@@ -672,6 +770,7 @@ const props = defineProps<{
   rewritingEpisodeId: string | null;
   openingEpisodeId: string | null;
   uploading: boolean;
+  generatingCharacters: boolean;
   concatting: boolean;
   concatElapsedMs: number;
   expandSystemPrompt: string;
@@ -682,7 +781,9 @@ const emit = defineEmits<{
   mutate: [updater: (draft: VideoStoryData) => void];
   pickStoryCharacter: [characterId: string | null];
   uploadStoryCharacter: [characterId: string | null];
-  dropStoryCharacterFiles: [files: File[]];
+  dropStoryCharacterFiles: [files: File[], characterId: string | null];
+  generateStoryCharacter: [characterId: string];
+  generateAllStoryCharacters: [];
   runExpand: [];
   stopExpand: [];
   rewriteEpisode: [episodeId: string];
@@ -695,6 +796,8 @@ const emit = defineEmits<{
 const { scan, openLightbox } = useStudio();
 const showExpandRule = ref(false);
 const charDragOver = ref(false);
+const dropTargetCharId = ref<string | null>(null);
+const expandedPromptIds = ref<string[]>([]);
 const selectedTheaterKey = ref("");
 
 const data = computed(() => props.story.data);
@@ -748,7 +851,7 @@ const theaterVideos = computed<TheaterItem[]>(() => {
     items.push({
       key: `compiled:${compiled.id}`,
       kind: "compiled",
-      badge: `全剧合集 · ${compiled.clipCount} 集`,
+      badge: compiled.postProcessTag ? compiled.postProcessTag : `全剧合集 · ${compiled.clipCount} 集`,
       filename: compiled.filename,
       meta: `${compiled.width}×${compiled.height} · ${formatTime(compiled.createdAt)}`,
       version: compiled.createdAt,
@@ -851,7 +954,87 @@ function updateCustomStyle(val: string) {
   });
 }
 
-function updateChar(charId: string, field: "name" | "description", val: string) {
+const pendingCharacters = computed(() =>
+  data.value.characters.filter(c => !c.baseImage),
+);
+
+const pendingGeneratableCount = computed(() =>
+  pendingCharacters.value.filter(c => Boolean(c.portraitPrompt?.trim())).length,
+);
+
+const hasAllPendingRunning = computed(() =>
+  pendingGeneratableCount.value > 0
+  && pendingCharacters.value
+    .filter(c => Boolean(c.portraitPrompt?.trim()))
+    .every(c => isCharRunning(c)),
+);
+
+function liveCharJob(char: PipelineCharacter) {
+  return findLiveJob(props.batches, char.batchId, char.jobId);
+}
+
+function isCharRunning(char: PipelineCharacter): boolean {
+  const job = liveCharJob(char);
+  return isJobActiveStatus(job?.status) || char.status === "queued" || char.status === "running";
+}
+
+function charThumbHint(char: PipelineCharacter): string {
+  const job = liveCharJob(char);
+  if (job && isJobActiveStatus(job.status)) return jobPhaseText(job.status);
+  if (char.status === "queued") return "排队中";
+  if (char.status === "running") return "生成中";
+  if (char.status === "failed") return "失败";
+  return "待配图";
+}
+
+function charStatusBadge(char: PipelineCharacter): { label: string; cls: string } | null {
+  const job = liveCharJob(char);
+  if (job && isJobActiveStatus(job.status)) return { label: jobPhaseText(job.status), cls: "info" };
+  if (char.status === "queued") return { label: "排队中", cls: "info" };
+  if (char.status === "running") return { label: "生成中", cls: "info" };
+  if (char.status === "failed") return { label: "生成失败", cls: "danger" };
+  if (!char.baseImage) return { label: "占位待定", cls: "warn" };
+  return null;
+}
+
+function charErrorText(char: PipelineCharacter): string {
+  const job = liveCharJob(char);
+  if (job?.status === "failed" && job.error) return job.error;
+  return char.status === "failed" && char.error ? char.error : "";
+}
+
+function isPromptExpanded(char: PipelineCharacter): boolean {
+  return !char.baseImage || expandedPromptIds.value.includes(char.id);
+}
+
+function togglePromptEditor(charId: string) {
+  if (expandedPromptIds.value.includes(charId)) {
+    expandedPromptIds.value = expandedPromptIds.value.filter(id => id !== charId);
+  } else {
+    expandedPromptIds.value = [...expandedPromptIds.value, charId];
+  }
+}
+
+function addPlaceholderChar() {
+  emit("mutate", draft => {
+    const nextIdx = draft.characters.length + 1;
+    draft.characters.push({
+      id: makePipelineId("char"),
+      name: `角色 ${nextIdx}`,
+      description: "",
+      baseImage: null,
+      portraitPrompt: "",
+      batchId: null,
+      jobId: null,
+      seed: null,
+      imageVersion: null,
+      status: "idle",
+      error: null,
+    });
+  });
+}
+
+function updateChar(charId: string, field: "name" | "description" | "portraitPrompt", val: string) {
   emit("mutate", draft => {
     const target = draft.characters.find(c => c.id === charId);
     if (target) target[field] = val;
@@ -968,10 +1151,34 @@ function onCharDragLeave(e: DragEvent) {
 
 function onCharDrop(e: DragEvent) {
   charDragOver.value = false;
+  dropTargetCharId.value = null;
   if (props.uploading || !hasFiles(e)) return;
   e.preventDefault();
   const files = Array.from(e.dataTransfer?.files ?? []);
-  if (files.length) emit("dropStoryCharacterFiles", files);
+  if (files.length) emit("dropStoryCharacterFiles", files, null);
+}
+
+function onRowDragOver(charId: string, e: DragEvent) {
+  if (props.uploading || !hasFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  charDragOver.value = false;
+  dropTargetCharId.value = charId;
+}
+
+function onRowDragLeave(charId: string, e: DragEvent) {
+  const el = e.currentTarget as HTMLElement | null;
+  if (el && e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+  if (dropTargetCharId.value === charId) dropTargetCharId.value = null;
+}
+
+function onRowDrop(charId: string, e: DragEvent) {
+  dropTargetCharId.value = null;
+  charDragOver.value = false;
+  if (props.uploading || !hasFiles(e)) return;
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length) emit("dropStoryCharacterFiles", files, charId);
 }
 </script>
 
@@ -1025,15 +1232,10 @@ function onCharDrop(e: DragEvent) {
         overflow: hidden;
         background: #0f0f10;
         min-height: 240px;
+        max-height: 360px;
         display: flex;
         align-items: center;
         justify-content: center;
-
-        :deep(video) {
-          max-height: 360px;
-          width: 100%;
-          object-fit: contain;
-        }
       }
 
       .theaterListBox {
@@ -1259,11 +1461,31 @@ function onCharDrop(e: DragEvent) {
         border: 1px solid var(--studioBorder);
         border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+
+        &.placeholder {
+          border-style: dashed;
+          border-color: var(--studioBorderStrong);
+        }
+
+        &.running {
+          border-color: var(--studioInfo);
+        }
+
+        &.failed {
+          border-color: var(--studioDanger);
+        }
+
+        &.dropCardActive {
+          border-style: solid;
+          border-color: var(--studioAccent);
+          background: var(--studioAccentSoft);
+        }
 
         .charMiniThumb {
           position: relative;
-          width: 58px;
-          height: 68px;
+          width: 64px;
+          height: 84px;
           border-radius: var(--studioRadiusSm);
           overflow: hidden;
           background: var(--studioBgImage);
@@ -1271,11 +1493,43 @@ function onCharDrop(e: DragEvent) {
           place-items: center;
           flex-shrink: 0;
 
+          &.clickable {
+            cursor: pointer;
+          }
+
           img {
             width: 100%;
             height: 100%;
             object-fit: cover;
             display: block;
+          }
+
+          .thumbPlaceholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            padding: 4px;
+            text-align: center;
+
+            .thumbStatusText {
+              font-size: 10px;
+              color: var(--studioTextMuted);
+              line-height: 1.25;
+            }
+          }
+
+          .thumbRunningMask {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            padding: 2px 4px;
+            text-align: center;
+            font-size: 10px;
+            color: #ffffff;
+            background: rgba(18, 18, 18, 0.72);
           }
 
           .mutedIcon {
@@ -1305,10 +1559,12 @@ function onCharDrop(e: DragEvent) {
           .charTopLine {
             display: flex;
             align-items: center;
+            flex-wrap: wrap;
             gap: 5px;
 
             .charNameInput {
               flex: 1;
+              min-width: 96px;
               height: 28px;
               font-weight: 600;
             }
@@ -1317,6 +1573,16 @@ function onCharDrop(e: DragEvent) {
           .charDescInput {
             height: 27px;
             font-size: 12px;
+          }
+
+          .charPromptInput {
+            font-size: 11.5px;
+            line-height: 1.5;
+            min-height: 50px;
+          }
+
+          .charErrorText {
+            font-size: 11.5px;
           }
         }
       }

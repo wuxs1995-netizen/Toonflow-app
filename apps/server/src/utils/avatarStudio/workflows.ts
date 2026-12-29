@@ -205,6 +205,19 @@ export interface BuildWorkflowSettings {
   params?: WorkflowParams;
 }
 
+export const h3Fps = 24;
+
+export function resolveH3AlignedTiming(seconds: number, fps = h3Fps): { frames: number; actualSeconds: number } {
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : h3Fps;
+  const clamped = Math.min(20, Math.max(1, Number(seconds) || 5));
+  const rawFrames = Math.round(clamped * safeFps);
+  const frames = Math.max(22, Math.ceil((rawFrames - 5) / 17) * 17 + 5);
+  return {
+    frames,
+    actualSeconds: Number((frames / safeFps).toFixed(2)),
+  };
+}
+
 const maxH3References = 9;
 
 function videoWorkflow(settings: BuildWorkflowSettings, seed: number, reference: string | string[] | undefined, params: WorkflowParams) {
@@ -226,11 +239,11 @@ function videoWorkflow(settings: BuildWorkflowSettings, seed: number, reference:
     prompt["5"]!.inputs[`ref_images.ref_image_${i}`] = [nodeId, 0];
   }
   // 子图 22:24 将时长向上对齐为 17k + 5 帧，不能直接传秒数或秒数乘 24。
-  const frames = Math.round(Number(params.seconds) * Number(prompt["33"]!.inputs.fps));
+  const { frames } = resolveH3AlignedTiming(Number(params.seconds), Number(prompt["33"]!.inputs.fps) || h3Fps);
   Object.assign(prompt["5"]!.inputs, {
     width,
     height,
-    length: Math.ceil((frames - 5) / 17) * 17 + 5,
+    length: frames,
     ref_image_size: params.fullReference ? "max" : "match",
     prompt: videoPrompt(settings.prompt),
   });

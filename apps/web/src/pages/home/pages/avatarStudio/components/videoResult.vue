@@ -57,9 +57,10 @@ const props = withDefaults(defineProps<{
 
 const { pushToast } = useStudio();
 const savingAsset = ref(false);
-const url = computed(() =>
-  mediaFileUrl(props.root, props.job.folder!, props.job.outputFile, String(props.job.finishedAt ?? props.job.createdAt)),
-);
+const url = computed(() => {
+  const version = props.job.finishedAt || props.job.createdAt;
+  return mediaFileUrl(props.root, props.job.folder!, props.job.outputFile, version ? String(version) : undefined);
+});
 
 async function handleSaveToAssets() {
   if (!props.job.folder || savingAsset.value) return;

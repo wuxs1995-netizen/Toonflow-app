@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "@toonflow/file";
+import { readFile, writeAtomic } from "@toonflow/file";
 import { join } from "node:path";
 import type { ComfyClient } from "./comfy";
 import { sizes } from "./config";
 import type { StudioDb } from "./db";
 import type { EventHub } from "./events";
 import { ConflictError } from "./jobs";
-import { reviewStoryboardImage } from "./promptAi";
-import { imageMime, promoteVariant, resourcePath, softDeleteFile } from "./resources";
+import { extractVideoContactSheet } from "./mediaVision";
+import { reviewGeneratedVideo, reviewStoryboardImage } from "./promptAi";
+import { ensureReviewDir, imageMime, promoteVariant, resolveFolderDir, resourcePath, reviewImagePath, softDeleteFile } from "./resources";
 import { textFolder } from "./textJobs";
 import type {
   AiConfig,
@@ -22,7 +23,7 @@ import type {
   JobAiReviewResult,
   StoryboardAiReviewConfig,
 } from "./types";
-import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
+import { concatH3Videos, type ConcatBgmSpec, type ConcatClipSpec, type StitchedVideoRecord } from "./videoConcat";
 import { normalizeParams, workflowSchemas } from "./workflows";
 import { ensureDirectory, prepareFolder } from "./workspace";
 
@@ -159,10 +160,63 @@ export function createQueueEngine({
     emitQueue();
 
     try {
+      const rawTransitions = Array.isArray(fresh.config.transitions)
+        ? (fresh.config.transitions as ("cut" | "flashWhite" | "fadeBlack" | "dissolve")[])
+        : undefined;
+      const rawTransitionDurations = Array.isArray(fresh.config.transitionDurations)
+        ? (fresh.config.transitionDurations as number[])
+        : undefined;
+      const pipelineId = typeof fresh.config.pipelineId === "string" ? fresh.config.pipelineId : "";
+      const linkedPipeline = pipelineId ? db.getPipeline(pipelineId) : null;
+      let resolvedClips: ConcatClipSpec[] | undefined;
+      let loudnorm = true;
+      let bgm: ConcatBgmSpec | null = null;
+
+      if (linkedPipeline) {
+        loudnorm = linkedPipeline.data.loudnormEnabled !== false;
+        if (linkedPipeline.data.bgm?.assetId) {
+          const asset = db.getPipelineAsset(linkedPipeline.id, linkedPipeline.data.bgm.assetId);
+          if (asset) {
+            bgm = {
+              bytes: asset.bytes,
+              filename: asset.filename,
+              volume: linkedPipeline.data.bgm.volume,
+              ducking: linkedPipeline.data.bgm.ducking,
+              fadeOutSec: linkedPipeline.data.bgm.fadeOutSec,
+            };
+          }
+        }
+        const links = Array.isArray(fresh.config.pipelineItems)
+          ? (fresh.config.pipelineItems as { jobId?: string; kind?: string; itemId?: string }[])
+          : [];
+        const linkByJobId = new Map(links.filter(l => l?.jobId).map(l => [l.jobId!, l]));
+        resolvedClips = savedJobs.map(job => {
+          const link = linkByJobId.get(job.id);
+          const item = link?.kind === "videoGroup"
+            ? linkedPipeline.data.videoGroups?.find(g => g.id === link.itemId)
+            : link?.kind === "video"
+              ? linkedPipeline.data.shots.find(s => s.id === link.itemId)
+              : undefined;
+          return {
+            folder: job.folder!,
+            filename: job.outputFile,
+            trimStartSec: item?.trimStartSec,
+            trimEndSec: item?.trimEndSec,
+            speed: item?.speed,
+            muteAudio: item?.muteAudio,
+          };
+        });
+      }
+
       const stitched = await concatH3Videos({
         workspaceRoot: fresh.workspaceRoot,
         folder,
-        filenames: savedJobs.map(j => j.outputFile),
+        filenames: resolvedClips ? undefined : savedJobs.map(j => j.outputFile),
+        clips: resolvedClips,
+        transitions: rawTransitions,
+        transitionDurations: rawTransitionDurations,
+        loudnorm,
+        bgm,
         batchId: fresh.id,
         db,
       });
@@ -351,12 +405,14 @@ export function createQueueEngine({
 
     signal.throwIfAborted();
     const targetDir = join(root, folder);
-    const rawAiReview = batch.mode === "storyboard"
+    const rawAiReview = (batch.mode === "storyboard" || batch.mode === "h3")
       ? (batch.config.aiReview as StoryboardAiReviewConfig | undefined)
       : undefined;
-    const aiReviewEnabled = Boolean(rawAiReview?.enabled && getAiRuntime);
+    const isVideoReview = batch.mode === "h3" && Boolean(rawAiReview?.enabled && getAiRuntime);
+    const isImageReview = batch.mode === "storyboard" && Boolean(rawAiReview?.enabled && getAiRuntime);
+    const aiReviewEnabled = isImageReview || isVideoReview;
     const maxRetries = aiReviewEnabled
-      ? Math.min(3, Math.max(1, Math.round(Number(rawAiReview?.maxRetries) || 2)))
+      ? Math.min(isVideoReview ? 2 : 3, Math.max(1, Math.round(Number(rawAiReview?.maxRetries) || (isVideoReview ? 1 : 2))))
       : 0;
     const stylePreset = batch.config.stylePreset as { label?: string; prompt?: string } | undefined;
 
@@ -369,6 +425,30 @@ export function createQueueEngine({
     let finalParams = job.params;
     const reviewHistory: JobAiReviewAttempt[] = [];
     let finalAiReview: JobAiReviewResult | null = null;
+    const reviewDir = aiReviewEnabled ? await ensureReviewDir(root) : null;
+
+    let videoReviewRefs: { filename: string; mimeType: string; bytes: Uint8Array }[] | null = null;
+    if (isVideoReview) {
+      if (resolvedReferences?.length) {
+        videoReviewRefs = resolvedReferences.slice(0, 4).map(ref => ({
+          filename: ref.filename,
+          mimeType: imageMime(ref.filename) || "image/png",
+          bytes: ref.bytes,
+        }));
+      } else if (refFile) {
+        try {
+          const refPath = await resourcePath(root, folder, refFile);
+          const bytes = await readFile(refPath, { signal });
+          videoReviewRefs = [{
+            filename: refFile,
+            mimeType: imageMime(refFile) || "image/png",
+            bytes,
+          }];
+        } catch {
+          videoReviewRefs = [];
+        }
+      }
+    }
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
       signal.throwIfAborted();
@@ -387,8 +467,16 @@ export function createQueueEngine({
 
       let capturedSeed: number | null = currentSeed ?? null;
       let capturedParams = job.params;
+      const candidateSeedName = isImageReview
+        ? `${job.id}_a${attempt}_${randomUUID().slice(0, 6)}.png`
+        : isVideoReview
+          ? `${job.id}_v${attempt}_${randomUUID().slice(0, 6)}.jpg`
+          : undefined;
+      const isRetryAttempt = isImageReview && attempt > 1;
+      const outputDir = isRetryAttempt ? reviewDir! : targetDir;
+      const outputTargetName = isRetryAttempt ? candidateSeedName! : job.outputFile;
 
-      const result = await getComfyClient().generate(targetDir, settings, job.outputFile, {
+      const result = await getComfyClient().generate(outputDir, settings, outputTargetName, {
         signal,
         detailed: true,
         uploadCache,
@@ -414,23 +502,59 @@ export function createQueueEngine({
       finalSeed = typeof result === "object" && result?.seed !== undefined ? result.seed : capturedSeed;
       finalParams = typeof result === "object" && result?.params ? result.params : capturedParams;
 
-      // 仅在新图完整落盘后才将旧图移入回收站并接管原文件名，避免参考图即自身或失败时丢失原图。
-      finalFilename = savedFilename;
-      if (batch.config.replaceOriginal === true && batch.mode !== "h3") {
-        if (savedFilename.toLowerCase() !== job.outputFile.toLowerCase()) {
-          await promoteVariant(root, folder, savedFilename, job.outputFile);
-          finalFilename = job.outputFile;
-        }
-        const sourceToTrash = typeof batch.config.replaceSourceFilename === "string"
-          ? batch.config.replaceSourceFilename.trim()
-          : "";
-        if (sourceToTrash && sourceToTrash.toLowerCase() !== finalFilename.toLowerCase()) {
-          try {
-            await softDeleteFile(root, folder, sourceToTrash);
-            db.deleteGeneration(root, folder, sourceToTrash);
-          } catch {
-            // 原文件可能已被移动或删除
+      let generatedBytes: Buffer | null = null;
+      let candidateFile: string | undefined;
+
+      if (isVideoReview) {
+        // 视频质检每次尝试都保留独立 MP4 并登记，便于用户在历史拍次中任意回选。
+        finalFilename = savedFilename;
+        db.recordGeneration({
+          workspaceRoot: root,
+          folder,
+          filename: savedFilename,
+          mode: batch.mode,
+          prompt: currentPrompt,
+          negative: "",
+          width: job.width,
+          height: job.height,
+          seed: finalSeed ?? null,
+          referenceFile: refFile ?? null,
+          params: finalParams,
+          batchId: batch.id,
+          batchJobId: job.id,
+        });
+      } else if (isRetryAttempt) {
+        candidateFile = savedFilename;
+        generatedBytes = Buffer.from(await readFile(join(reviewDir!, candidateFile), { signal }));
+        await writeAtomic(join(targetDir, finalFilename), generatedBytes);
+      } else {
+        // 仅在新图完整落盘后才将旧图移入回收站并接管原文件名，避免参考图即自身或失败时丢失原图。
+        finalFilename = savedFilename;
+        const replaceJobIds = Array.isArray(batch.config.replaceJobIds) ? batch.config.replaceJobIds : null;
+        const shouldReplaceOriginal = batch.config.replaceOriginal === true
+          && batch.mode !== "h3"
+          && (!replaceJobIds || replaceJobIds.includes(job.id));
+        if (shouldReplaceOriginal) {
+          if (savedFilename.toLowerCase() !== job.outputFile.toLowerCase()) {
+            await promoteVariant(root, folder, savedFilename, job.outputFile);
+            finalFilename = job.outputFile;
           }
+          const sourceToTrash = typeof batch.config.replaceSourceFilename === "string"
+            ? batch.config.replaceSourceFilename.trim()
+            : "";
+          if (sourceToTrash && sourceToTrash.toLowerCase() !== finalFilename.toLowerCase()) {
+            try {
+              await softDeleteFile(root, folder, sourceToTrash);
+              db.deleteGeneration(root, folder, sourceToTrash);
+            } catch {
+              // 原文件可能已被移动或删除
+            }
+          }
+        }
+        if (isImageReview && reviewDir && candidateSeedName) {
+          generatedBytes = Buffer.from(await readFile(join(targetDir, finalFilename), { signal }));
+          await writeAtomic(join(reviewDir, candidateSeedName), generatedBytes);
+          candidateFile = candidateSeedName;
         }
       }
 
@@ -445,6 +569,7 @@ export function createQueueEngine({
         reason: reviewHistory.at(-1)?.reason ?? "",
         summary: reviewHistory.at(-1)?.summary,
         ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+        selectedAttempt: attempt,
         history: [...reviewHistory],
       };
       db.updateJob(job.id, {
@@ -458,51 +583,94 @@ export function createQueueEngine({
 
       let review;
       try {
-        const generatedBytes = await readFile(join(targetDir, finalFilename), { signal });
         const aiRuntime = getAiRuntime!();
-        const reviewRefs = (resolvedReferences ?? []).map(ref => ({
-          filename: ref.filename,
-          mimeType: imageMime(ref.filename) || "image/png",
-          bytes: ref.bytes,
-        }));
-        review = await reviewStoryboardImage(
-          {
-            prompt: currentPrompt,
-            negative: currentNegative,
-            styleLabel: stylePreset?.label,
-            stylePrompt: stylePreset?.prompt,
-            generatedImage: {
-              mimeType: imageMime(finalFilename) || "image/png",
-              bytes: generatedBytes,
+        if (isVideoReview) {
+          const sheet = await extractVideoContactSheet(join(targetDir, finalFilename), signal);
+          if (reviewDir && candidateSeedName) {
+            await writeAtomic(join(reviewDir, candidateSeedName), sheet.bytes);
+            candidateFile = candidateSeedName;
+          }
+          review = await reviewGeneratedVideo(
+            {
+              prompt: currentPrompt,
+              durationSec: typeof finalParams.seconds === "number" ? finalParams.seconds : undefined,
+              styleLabel: stylePreset?.label,
+              stylePrompt: stylePreset?.prompt,
+              contactSheet: sheet,
+              references: videoReviewRefs ?? [],
+              previousAttempts: reviewHistory.map(item => ({
+                attempt: item.attempt,
+                reason: item.reason,
+                summary: item.summary,
+              })),
+              attempt,
+              maxRetries,
             },
-            references: reviewRefs,
-            previousAttempts: reviewHistory.map(item => ({
-              attempt: item.attempt,
-              reason: item.reason,
-              summary: item.summary,
-            })),
-            attempt,
-            maxRetries,
-          },
-          {
-            config: aiRuntime.config,
-            apiKey: aiRuntime.apiKey,
-            signal,
-          },
-        );
+            {
+              config: aiRuntime.config,
+              apiKey: aiRuntime.apiKey,
+              signal,
+            },
+          );
+        } else {
+          const bytesToReview = generatedBytes ?? Buffer.from(await readFile(join(targetDir, finalFilename), { signal }));
+          const reviewRefs = (resolvedReferences ?? []).map(ref => ({
+            filename: ref.filename,
+            mimeType: imageMime(ref.filename) || "image/png",
+            bytes: ref.bytes,
+          }));
+          review = await reviewStoryboardImage(
+            {
+              prompt: currentPrompt,
+              negative: currentNegative,
+              styleLabel: stylePreset?.label,
+              stylePrompt: stylePreset?.prompt,
+              generatedImage: {
+                mimeType: imageMime(finalFilename) || "image/png",
+                bytes: bytesToReview,
+              },
+              references: reviewRefs,
+              previousAttempts: reviewHistory.map(item => ({
+                attempt: item.attempt,
+                reason: item.reason,
+                summary: item.summary,
+              })),
+              attempt,
+              maxRetries,
+            },
+            {
+              config: aiRuntime.config,
+              apiKey: aiRuntime.apiKey,
+              signal,
+            },
+          );
+        }
       } catch (error) {
         if (signal.aborted) throw error;
         const err = error as Error & { cause?: Error };
         const errMsg = [err.message, err.cause?.message].filter(Boolean).join(" ") || "AI 质检失败";
+        reviewHistory.push({
+          attempt,
+          passed: false,
+          reason: "",
+          error: errMsg,
+          prompt: currentPrompt,
+          negative: currentNegative,
+          seed: finalSeed ?? null,
+          ...(candidateFile ? { imageFile: candidateFile } : {}),
+          ...(isVideoReview ? { videoFile: finalFilename, videoFolder: folder } : {}),
+          createdAt: Date.now(),
+        });
         finalAiReview = {
           status: "error",
           attempts: attempt,
           retries: attempt - 1,
           maxRetries,
           passed: false,
-          reason: reviewHistory.at(-1)?.reason ?? "",
+          reason: reviewHistory.at(-2)?.reason ?? "",
           error: errMsg,
           ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+          selectedAttempt: attempt,
           history: [...reviewHistory],
         };
         break;
@@ -514,9 +682,13 @@ export function createQueueEngine({
         passed: review.passed,
         reason: review.reason,
         ...(review.summary ? { summary: review.summary } : {}),
+        prompt: currentPrompt,
+        negative: currentNegative,
         ...(!review.passed && review.prompt ? { adjustedPrompt: review.prompt } : {}),
         ...(!review.passed && review.negative !== undefined ? { adjustedNegative: review.negative } : {}),
         seed: finalSeed ?? null,
+        ...(candidateFile ? { imageFile: candidateFile } : {}),
+        ...(isVideoReview ? { videoFile: finalFilename, videoFolder: folder } : {}),
         createdAt: Date.now(),
       });
 
@@ -530,17 +702,13 @@ export function createQueueEngine({
           reason: review.reason,
           summary: reviewHistory.length > 1 ? reviewHistory[reviewHistory.length - 2]?.summary : undefined,
           ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+          selectedAttempt: attempt,
           history: [...reviewHistory],
         };
         break;
       }
 
       if (attempt <= maxRetries) {
-        try {
-          await softDeleteFile(root, folder, finalFilename);
-        } catch {
-          // 文件可能已被外部移动或删除
-        }
         const nextPrompt = review.prompt?.trim() || currentPrompt;
         const nextNegative = review.negative !== undefined ? review.negative.trim() : currentNegative;
         currentPrompt = nextPrompt;
@@ -556,6 +724,7 @@ export function createQueueEngine({
           reason: review.reason,
           summary: review.summary,
           originalPrompt: initialPrompt,
+          selectedAttempt: attempt,
           history: [...reviewHistory],
         };
         db.updateJob(job.id, {
@@ -580,6 +749,7 @@ export function createQueueEngine({
         reason: review.reason,
         summary: review.summary,
         ...(attempt > 1 ? { originalPrompt: initialPrompt } : {}),
+        selectedAttempt: attempt,
         history: [...reviewHistory],
       };
       break;
@@ -857,6 +1027,79 @@ export function createQueueEngine({
       emitQueue();
       notifyBatch(batchId);
       void pump();
+      return db.getBatch(batchId);
+    }
+
+    if (action === "select-review-attempt") {
+      const jobId = typeof payload.jobId === "string" ? payload.jobId.trim() : "";
+      const attemptNum = Number(payload.attempt);
+      if (!jobId || !Number.isInteger(attemptNum) || attemptNum < 1) {
+        throw Object.assign(new Error("请选择有效的任务与质检轮次"), { status: 400 });
+      }
+      const job = batch.items.find(j => j.id === jobId);
+      if (!job) throw new ConflictError("未找到目标任务");
+      if (activeJobId === job.id || ["running", "uploading", "queued_comfy", "downloading", "reviewing"].includes(job.status)) {
+        throw new ConflictError("该任务正在执行中，请等待质检完成后再挑选过程图");
+      }
+      if (job.status !== "saved" || !job.folder || !job.outputFile) {
+        throw new ConflictError("仅可为已完成的任务切换质检过程图");
+      }
+      if (!imageMime(job.outputFile)) {
+        throw Object.assign(new Error("目标输出文件名无效"), { status: 400 });
+      }
+      const aiReview = job.aiReview;
+      const picked = aiReview?.history?.find(item => item.attempt === attemptNum);
+      if (!aiReview || !picked?.imageFile) {
+        throw new ConflictError("未找到该轮对应的质检过程图像");
+      }
+
+      const candidatePath = await reviewImagePath(batch.workspaceRoot, picked.imageFile);
+      const targetDir = await resolveFolderDir(batch.workspaceRoot, job.folder);
+      const bytes = Buffer.from(await readFile(candidatePath));
+      await writeAtomic(join(targetDir, job.outputFile), bytes);
+
+      const reviewTargetId = batch.reviewJobId ?? batch.items[0]?.id;
+      if (batch.state === "awaiting_review" && batch.mode !== "h3" && reviewTargetId === job.id) {
+        previews.set(batchId, bytes);
+      }
+
+      const now = Date.now();
+      const nextPrompt = typeof picked.prompt === "string" && picked.prompt.trim() ? picked.prompt : job.prompt;
+      const nextNegative = typeof picked.negative === "string" ? picked.negative : job.negative;
+      const nextSeed = picked.seed !== undefined ? picked.seed : job.seed;
+      const nextAiReview: JobAiReviewResult = {
+        ...aiReview,
+        selectedAttempt: picked.attempt,
+        manualPicked: true,
+      };
+
+      db.updateJob(job.id, {
+        prompt: nextPrompt,
+        negative: nextNegative,
+        seed: nextSeed,
+        aiReview: nextAiReview,
+        finishedAt: now,
+      });
+      db.recordGeneration({
+        workspaceRoot: batch.workspaceRoot,
+        folder: job.folder,
+        filename: job.outputFile,
+        mode: batch.mode,
+        prompt: nextPrompt,
+        negative: nextNegative,
+        width: job.width,
+        height: job.height,
+        seed: nextSeed,
+        referenceFile: job.referenceFile,
+        params: job.params,
+        batchId: batch.id,
+        batchJobId: job.id,
+        createdAt: now,
+      });
+
+      events?.emit("resources:changed", { root: batch.workspaceRoot, folder: job.folder, mode: batch.mode });
+      emitQueue();
+      notifyBatch(batchId);
       return db.getBatch(batchId);
     }
 

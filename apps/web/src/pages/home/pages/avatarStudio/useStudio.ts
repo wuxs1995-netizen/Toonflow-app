@@ -55,6 +55,14 @@ export function createStudioContext(externalTab?: Ref<NavTab>) {
     previewDataUrl: null,
   });
 
+  const videoPostProgress = ref<{
+    pipelineId: string | null;
+    storyId: string | null;
+    operation: string;
+    completed: number;
+    total: number;
+  } | null>(null);
+
   const draftStream = ref<DraftStreamState>({
     draftId: null,
     running: false,
@@ -66,6 +74,7 @@ export function createStudioContext(externalTab?: Ref<NavTab>) {
 
   const lightbox = shallowRef<LightboxState | null>(null);
   const reviewBatchId = ref<string | null>(null);
+  const reviewPickerTarget = shallowRef<{ batchId: string; jobId: string; initialAttempt?: number } | null>(null);
   const characterFolder = ref<string | null>(null);
   const regenerateTarget = shallowRef<RegenerateImageTarget | null>(null);
   const reuseDraft = shallowRef<ReuseDraftPayload | null>(null);
@@ -366,6 +375,29 @@ export function createStudioContext(externalTab?: Ref<NavTab>) {
       }
     });
 
+    es.addEventListener("video:postProgress", ev => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as {
+          pipelineId?: string | null;
+          storyId?: string | null;
+          operation?: string;
+          completed?: number;
+          total?: number;
+        };
+        if (data?.operation) {
+          videoPostProgress.value = {
+            pipelineId: data.pipelineId ?? null,
+            storyId: data.storyId ?? null,
+            operation: data.operation,
+            completed: Number(data.completed) || 0,
+            total: Number(data.total) || 0,
+          };
+        }
+      } catch {
+        // 忽略非法事件
+      }
+    });
+
     es.addEventListener("draft:progress", ev => {
       try {
         const data = JSON.parse((ev as MessageEvent).data);
@@ -507,6 +539,8 @@ export function createStudioContext(externalTab?: Ref<NavTab>) {
     stories,
     comfyStatus,
     liveProgress,
+    videoPostProgress,
+    clearVideoPostProgress: () => { videoPostProgress.value = null; },
     refreshBatches,
     refreshPipelines,
     upsertPipeline,
@@ -533,6 +567,12 @@ export function createStudioContext(externalTab?: Ref<NavTab>) {
     reviewBatchId,
     openReview: (id: string) => { reviewBatchId.value = id; },
     closeReview: () => { reviewBatchId.value = null; },
+
+    reviewPickerTarget,
+    openReviewPicker: (batchId: string, jobId: string, initialAttempt?: number) => {
+      reviewPickerTarget.value = { batchId, jobId, initialAttempt };
+    },
+    closeReviewPicker: () => { reviewPickerTarget.value = null; },
 
     characterFolder,
     openCharacter: (folder: string) => { characterFolder.value = folder; },

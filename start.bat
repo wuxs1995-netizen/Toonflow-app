@@ -32,7 +32,8 @@ bun install --frozen-lockfile || goto failed
 if /i "%~1"=="--check" (
   bun run dev:web --version || goto failed
 ) else (
-  bun run --no-orphans --parallel dev:server dev:web || goto failed
+  rem Bun 1.5 --parallel/--sequential swallows Ctrl+C on Windows; manage both children directly and clean process trees on exit.
+  bun -e "const kids = ['apps/server', 'apps/web'].map(cwd => Bun.spawn(['bun', 'run', 'dev'], { cwd, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })); let stopping = false; const killAll = () => { for (const p of kids) if (p.exitCode === null) Bun.spawnSync(['taskkill', '/PID', String(p.pid), '/T', '/F'], { stdout: 'ignore', stderr: 'ignore' }); }; const stop = async (code, graceful) => { if (stopping) return; stopping = true; if (graceful) await Promise.race([Promise.all(kids.map(p => p.exited)), Bun.sleep(1500)]); killAll(); process.exit(code); }; const onSignal = () => { if (stopping) { killAll(); process.exit(0); } void stop(0, true); }; process.on('SIGINT', onSignal); process.on('SIGTERM', onSignal); const first = await Promise.race(kids.map(p => p.exited)); await Bun.sleep(50); await stop(first || 1, false);" || goto failed
 )
 popd
 exit /b 0

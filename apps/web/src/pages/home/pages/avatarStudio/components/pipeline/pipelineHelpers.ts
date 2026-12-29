@@ -2,17 +2,35 @@ import { mediaFileUrl, mediaPipelineAssetUrl, mediaStoryAssetUrl } from "../../a
 import type {
   BatchJob,
   BatchRecord,
+  JobAiReviewAttempt,
+  JobAiReviewResult,
   PipelineAspectRatio,
   PipelineCharacter,
   PipelineCharacterLook,
   PipelineImageSource,
   PipelineScene,
   PipelineShot,
+  PipelineVideoGroup,
   ShotRefBinding,
+  ShotTransitionType,
   VideoPipelineData,
   VideoPipelineRecord,
   VideoStoryRecord,
 } from "../../types";
+
+export function resolveH3AlignedSeconds(seconds: number): number {
+  const clamped = Math.min(20, Math.max(1, Number(seconds) || 5));
+  const rawFrames = Math.round(clamped * 24);
+  const frames = Math.max(22, Math.ceil((rawFrames - 5) / 17) * 17 + 5);
+  return Number((frames / 24).toFixed(2));
+}
+
+export function transitionLabel(type?: ShotTransitionType): string {
+  if (type === "flashWhite") return "闪白转场";
+  if (type === "fadeBlack") return "黑场过渡";
+  if (type === "dissolve") return "短叠化";
+  return "硬切";
+}
 
 export function makePipelineId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -89,6 +107,181 @@ export interface EpisodeBestVideo {
   durationMs: number | null;
 }
 
+export interface ResolvedShotVideo {
+  folder: string;
+  filename: string;
+  version: number;
+  createdAt: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  seconds: number | null;
+  job: BatchJob | null;
+}
+
+function shotVideoFromJob(shot: PipelineShot, job: BatchJob): ResolvedShotVideo {
+  const stamp = job.finishedAt || job.createdAt;
+  const seconds = typeof job.params.seconds === "number" ? job.params.seconds : shot.durationSec;
+  return {
+    folder: job.folder!,
+    filename: job.outputFile,
+    version: stamp,
+    createdAt: stamp,
+    durationMs: job.durationMs,
+    width: job.width || null,
+    height: job.height || null,
+    seconds,
+    job,
+  };
+}
+
+export function resolveShotVideo(
+  pipeline: VideoPipelineRecord,
+  shot: PipelineShot,
+  batches: BatchRecord[],
+): ResolvedShotVideo | null {
+  const liveJob = findLiveJob(batches, shot.videoBatchId, shot.videoJobId);
+  if (liveJob && liveJob.status === "saved" && liveJob.folder && liveJob.outputFile) {
+    return shotVideoFromJob(shot, liveJob);
+  }
+
+  const h3Batches = batches.filter(b => b.mode === "h3" && b.config.pipelineId === pipeline.id);
+  const persistedFile = shot.videoOutputFile?.trim();
+  const persistedFolder = shot.videoOutputFolder || shot.outputFolder || pipeline.data.outputFolder;
+
+  if (persistedFile && persistedFolder) {
+    for (const batch of h3Batches) {
+      const matched = batch.items.find(
+        item => item.status === "saved" && item.folder === persistedFolder && item.outputFile === persistedFile,
+      );
+      if (matched) return shotVideoFromJob(shot, matched);
+    }
+    const stamp = shot.videoUpdatedAt ?? 0;
+    return {
+      folder: persistedFolder,
+      filename: persistedFile,
+      version: stamp,
+      createdAt: stamp,
+      durationMs: null,
+      width: null,
+      height: null,
+      seconds: shot.durationSec || null,
+      job: null,
+    };
+  }
+
+  let fallbackJob: BatchJob | null = null;
+  for (const batch of h3Batches) {
+    const items = Array.isArray(batch.config.pipelineItems)
+      ? (batch.config.pipelineItems as { jobId?: string; kind?: string; itemId?: string }[])
+      : [];
+    const linkedJobIds = new Set(
+      items.filter(item => item.kind === "video" && item.itemId === shot.id && item.jobId).map(item => item.jobId!),
+    );
+    if (!linkedJobIds.size) continue;
+    for (const job of batch.items) {
+      if (!linkedJobIds.has(job.id) || job.status !== "saved" || !job.folder || !job.outputFile) continue;
+      const curStamp = job.finishedAt || job.createdAt;
+      const bestStamp = fallbackJob ? (fallbackJob.finishedAt || fallbackJob.createdAt) : -1;
+      if (curStamp > bestStamp) fallbackJob = job;
+    }
+  }
+  return fallbackJob ? shotVideoFromJob(shot, fallbackJob) : null;
+}
+
+export function resolveGroupVideo(
+  pipeline: VideoPipelineRecord,
+  group: PipelineVideoGroup,
+  batches: BatchRecord[],
+): ResolvedShotVideo | null {
+  const liveJob = findLiveJob(batches, group.videoBatchId, group.videoJobId);
+  if (liveJob && liveJob.status === "saved" && liveJob.folder && liveJob.outputFile) {
+    const stamp = liveJob.finishedAt || liveJob.createdAt;
+    const seconds = typeof liveJob.params.seconds === "number" ? liveJob.params.seconds : group.durationSec;
+    return {
+      folder: liveJob.folder,
+      filename: liveJob.outputFile,
+      version: stamp,
+      createdAt: stamp,
+      durationMs: liveJob.durationMs,
+      width: liveJob.width || null,
+      height: liveJob.height || null,
+      seconds,
+      job: liveJob,
+    };
+  }
+
+  const h3Batches = batches.filter(b => b.mode === "h3" && b.config.pipelineId === pipeline.id);
+  const persistedFile = group.videoOutputFile?.trim();
+  const persistedFolder = group.videoOutputFolder || pipeline.data.outputFolder;
+
+  if (persistedFile && persistedFolder) {
+    for (const batch of h3Batches) {
+      const matched = batch.items.find(
+        item => item.status === "saved" && item.folder === persistedFolder && item.outputFile === persistedFile,
+      );
+      if (matched) {
+        const stamp = matched.finishedAt || matched.createdAt;
+        const seconds = typeof matched.params.seconds === "number" ? matched.params.seconds : group.durationSec;
+        return {
+          folder: matched.folder!,
+          filename: matched.outputFile,
+          version: stamp,
+          createdAt: stamp,
+          durationMs: matched.durationMs,
+          width: matched.width || null,
+          height: matched.height || null,
+          seconds,
+          job: matched,
+        };
+      }
+    }
+    const stamp = group.videoUpdatedAt ?? 0;
+    return {
+      folder: persistedFolder,
+      filename: persistedFile,
+      version: stamp,
+      createdAt: stamp,
+      durationMs: null,
+      width: null,
+      height: null,
+      seconds: group.durationSec || null,
+      job: null,
+    };
+  }
+
+  let fallbackJob: BatchJob | null = null;
+  for (const batch of h3Batches) {
+    const items = Array.isArray(batch.config.pipelineItems)
+      ? (batch.config.pipelineItems as { jobId?: string; kind?: string; itemId?: string }[])
+      : [];
+    const linkedJobIds = new Set(
+      items.filter(item => item.kind === "videoGroup" && item.itemId === group.id && item.jobId).map(item => item.jobId!),
+    );
+    if (!linkedJobIds.size) continue;
+    for (const job of batch.items) {
+      if (!linkedJobIds.has(job.id) || job.status !== "saved" || !job.folder || !job.outputFile) continue;
+      const curStamp = job.finishedAt || job.createdAt;
+      const bestStamp = fallbackJob ? (fallbackJob.finishedAt || fallbackJob.createdAt) : -1;
+      if (curStamp > bestStamp) fallbackJob = job;
+    }
+  }
+  if (!fallbackJob) return null;
+  const stamp = fallbackJob.finishedAt || fallbackJob.createdAt;
+  const seconds = typeof fallbackJob.params.seconds === "number" ? fallbackJob.params.seconds : group.durationSec;
+  return {
+    folder: fallbackJob.folder!,
+    filename: fallbackJob.outputFile,
+    version: stamp,
+    createdAt: stamp,
+    durationMs: fallbackJob.durationMs,
+    width: fallbackJob.width || null,
+    height: fallbackJob.height || null,
+    seconds,
+    job: fallbackJob,
+  };
+}
+
 export function findEpisodeBestVideo(
   pipeline: VideoPipelineRecord | null | undefined,
   batches: BatchRecord[],
@@ -120,16 +313,16 @@ export function findEpisodeBestVideo(
       durationMs: top.durationMs,
     };
   }
-  const singleJobs = pipeline.data.shots
-    .map(s => findLiveJob(batches, s.videoBatchId, s.videoJobId))
-    .filter((j): j is BatchJob => Boolean(j && j.status === "saved" && j.folder));
-  if (singleJobs.length === 1) {
-    const only = singleJobs[0]!;
+  const singleVideos = pipeline.data.shots
+    .map(s => resolveShotVideo(pipeline, s, batches))
+    .filter((v): v is ResolvedShotVideo => Boolean(v));
+  if (singleVideos.length === 1) {
+    const only = singleVideos[0]!;
     return {
-      folder: only.folder!,
-      filename: only.outputFile,
+      folder: only.folder,
+      filename: only.filename,
       label: "单镜成片",
-      createdAt: only.finishedAt || only.createdAt,
+      createdAt: only.createdAt,
       durationMs: only.durationMs,
     };
   }
@@ -306,6 +499,32 @@ export function jobPhaseText(status: string | undefined): string {
     cancelled: "已取消",
   };
   return (status && map[status]) || "等待中";
+}
+
+export function getReviewCandidates(review: JobAiReviewResult | null | undefined): JobAiReviewAttempt[] {
+  if (!review?.history?.length) return [];
+  return review.history.filter(item => Boolean(item.imageFile));
+}
+
+export function getSelectedReviewAttempt(review: JobAiReviewResult | null | undefined): number | null {
+  if (!review) return null;
+  if (typeof review.selectedAttempt === "number") return review.selectedAttempt;
+  return review.history.at(-1)?.attempt ?? null;
+}
+
+export function aiReviewLiveHintText(job: BatchJob | null | undefined): string {
+  const r = job?.aiReview;
+  if (!r) return "";
+  if (job?.status === "reviewing") return `AI 质检第 ${r.attempts} 轮中…`;
+  if (r.status === "retrying") return `AI 第 ${r.retries}/${r.maxRetries} 次调词重绘`;
+  return "";
+}
+
+export function aiReviewBadgeText(review: JobAiReviewResult): string {
+  if (review.status === "passed") return review.retries > 0 ? `AI 重绘 ${review.retries} 次通过` : "AI 质检通过";
+  if (review.status === "exhausted") return `重绘 ${review.retries} 次未达标`;
+  if (review.status === "error") return "AI 质检异常";
+  return "AI 质检中";
 }
 
 export function usedShotNumbersForLook(shots: PipelineShot[], lookId: string): number[] {

@@ -28,6 +28,7 @@
 
       <characterDrawer v-if="studio.characterFolder.value" :key="`${studio.currentRoot.value}:${studio.characterFolder.value}`" />
       <reviewModal />
+      <aiReviewPickerModal />
       <lightbox />
       <regenerateImageModal />
 
@@ -60,6 +61,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { IconArrowBackUp, IconX } from "@tabler/icons-vue";
+import aiReviewPickerModal from "./components/aiReviewPickerModal.vue";
 import characterDrawer from "./components/characterDrawer.vue";
 import lightbox from "./components/lightbox.vue";
 import regenerateImageModal from "./components/regenerateImageModal.vue";

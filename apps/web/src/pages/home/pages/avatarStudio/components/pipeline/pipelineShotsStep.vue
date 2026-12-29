@@ -272,6 +272,26 @@
             @input="updateShot(shot.id, { prompt: ($event.target as HTMLTextAreaElement).value })"
           />
 
+          <div v-if="shot.prompt.trim()" class="shotRefineRow">
+            <button
+              v-if="!openRefineIds.has(shot.id)"
+              type="button"
+              class="studioBtn btnSm btnGhost"
+              @click="toggleRefineOpen(shot.id)"
+            >
+              <icon-sparkles :size="12" />
+              AI 微调分镜词
+            </button>
+            <promptRefineInline
+              v-else
+              mode="qwen"
+              :prompt="shot.prompt"
+              :negative="data.negative"
+              placeholder="输入调整意见（如：景别改近景、人物微笑看向镜头、光线改冷色调）…"
+              @applied="res => updateShot(shot.id, { prompt: res.prompt })"
+            />
+          </div>
+
           <div class="motionRow">
             <span class="mutedText motionLabel">视频动态</span>
             <input
@@ -281,14 +301,14 @@
               placeholder="供下一步 H3 视频使用的动作、运镜与简短台词规划…"
               @input="updateShot(shot.id, { videoMotion: ($event.target as HTMLInputElement).value })"
             />
-            <label class="durField" title="该镜建议视频时长（秒）">
+            <label class="durField" title="该镜建议视频时长（秒，支持 0.5 秒步进）">
               <input
                 :value="shot.durationSec"
                 class="studioInput num durInput"
                 type="number"
-                min="2"
+                min="1.5"
                 max="10"
-                step="1"
+                step="0.5"
                 @input="onShotDurationInput(shot.id, $event)"
               />
               <span class="mutedText">秒</span>
@@ -296,25 +316,74 @@
           </div>
 
           <div v-if="liveJobFor(shot)?.aiReview && !isJobActiveStatus(liveJobFor(shot)?.status)" class="aiReviewSummary">
-            <button
-              type="button"
-              class="reviewToggleBtn"
-              @click="toggleReviewDetail(shot.id)"
-            >
-              <span class="studioTag" :class="liveJobFor(shot)!.aiReview!.status === 'passed' ? 'accent' : 'warn'">
-                {{ aiReviewBadge(liveJobFor(shot)!.aiReview!) }}
-              </span>
-              <span class="mutedText reviewReason">
-                {{ liveJobFor(shot)!.aiReview!.error || liveJobFor(shot)!.aiReview!.reason }}
-              </span>
-            </button>
-            <div v-if="expandedReviewIds.has(shot.id)" class="reviewHistoryList">
-              <div v-for="step in liveJobFor(shot)!.aiReview!.history" :key="step.attempt" class="reviewStepLine">
-                <span class="studioTag" :class="step.passed ? 'accent' : 'warn'">
-                  第{{ step.attempt }}轮 {{ step.passed ? "通过" : "重绘" }}
+            <div class="reviewSummaryRow">
+              <button
+                type="button"
+                class="reviewToggleBtn"
+                @click="toggleReviewDetail(shot.id)"
+              >
+                <span class="studioTag" :class="liveJobFor(shot)!.aiReview!.status === 'passed' ? 'accent' : 'warn'">
+                  {{ aiReviewBadgeText(liveJobFor(shot)!.aiReview!) }}
                 </span>
-                <span>{{ step.reason }}</span>
-                <span v-if="step.summary" class="mutedText">（{{ step.summary }}）</span>
+                <span
+                  v-if="liveJobFor(shot)!.aiReview!.manualPicked && getSelectedReviewAttempt(liveJobFor(shot)!.aiReview)"
+                  class="studioTag info"
+                >
+                  已选第 {{ getSelectedReviewAttempt(liveJobFor(shot)!.aiReview) }} 轮
+                </span>
+                <span class="mutedText reviewReason">
+                  {{ liveJobFor(shot)!.aiReview!.error || liveJobFor(shot)!.aiReview!.reason }}
+                </span>
+              </button>
+              <button
+                v-if="liveJobFor(shot)?.status === 'saved' && reviewCandidatesFor(shot).length > 1"
+                type="button"
+                class="studioBtn btnSm reviewPickBtn"
+                title="查看并按需自行挑选 AI 质检过程产生的图像（可选）"
+                @click="openShotReviewPicker(shot)"
+              >
+                <icon-photo :size="12" />
+                挑选过程图 ({{ reviewCandidatesFor(shot).length }})
+              </button>
+            </div>
+            <div v-if="expandedReviewIds.has(shot.id)" class="reviewHistoryList">
+              <div
+                v-for="step in liveJobFor(shot)!.aiReview!.history"
+                :key="step.attempt"
+                class="reviewStepLine"
+                :class="{ currentStep: isCurrentReviewAttempt(shot, step.attempt) }"
+              >
+                <button
+                  v-if="step.imageFile"
+                  type="button"
+                  class="reviewStepThumbBtn"
+                  :title="`查看大图并对比第 ${step.attempt} 轮`"
+                  @click="openShotReviewPicker(shot, step.attempt)"
+                >
+                  <img
+                    :src="mediaReviewImageUrl(liveJobFor(shot)!.batchId, liveJobFor(shot)!.id, step.attempt)"
+                    :alt="`第 ${step.attempt} 轮`"
+                  />
+                </button>
+                <div class="reviewStepBody">
+                  <div class="reviewStepHead">
+                    <span class="studioTag" :class="step.error ? 'danger' : step.passed ? 'accent' : 'warn'">
+                      第{{ step.attempt }}轮 {{ step.error ? "异常" : step.passed ? "通过" : "重绘" }}
+                    </span>
+                    <span v-if="isCurrentReviewAttempt(shot, step.attempt)" class="studioTag info">当前使用</span>
+                    <button
+                      v-else-if="step.imageFile && liveJobFor(shot)?.status === 'saved' && reviewCandidatesFor(shot).length > 1"
+                      type="button"
+                      class="studioBtn btnSm btnGhost stepPickBtn"
+                      :disabled="pickingReviewKey === `${liveJobFor(shot)!.id}:${step.attempt}`"
+                      @click="quickPickShotAttempt(shot, step.attempt)"
+                    >
+                      选用此图
+                    </button>
+                  </div>
+                  <span class="reviewStepText">{{ step.error || step.reason }}</span>
+                  <span v-if="step.summary" class="mutedText">（{{ step.summary }}）</span>
+                </div>
               </div>
             </div>
           </div>
@@ -332,6 +401,7 @@ import {
   IconCheck,
   IconDice,
   IconEye,
+  IconPhoto,
   IconPlayerPlay,
   IconPlus,
   IconRotate,
@@ -339,11 +409,11 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-vue";
+import { mediaReviewImageUrl } from "../../api";
 import { formatDuration } from "../../naming";
 import type {
   BatchJob,
   BatchRecord,
-  JobAiReviewResult,
   LightboxItem,
   PipelineShot,
   VideoPipelineData,
@@ -351,9 +421,14 @@ import type {
 } from "../../types";
 import { useStudio } from "../../useStudio";
 import cachedImage from "../cachedImage.vue";
+import promptRefineInline from "./promptRefineInline.vue";
 import {
+  aiReviewBadgeText,
+  aiReviewLiveHintText,
   findCharacter,
   findLiveJob,
+  getReviewCandidates,
+  getSelectedReviewAttempt,
   isJobActiveStatus,
   isLookEffectiveReady,
   isSceneEffectiveReady,
@@ -386,11 +461,13 @@ const emit = defineEmits<{
   goAssets: [];
 }>();
 
-const { openLightbox, openReview } = useStudio();
+const { openLightbox, openReview, openReviewPicker, controlBatch, pushToast } = useStudio();
 const layoutMode = ref<"grid" | "list">("grid");
 const selectedIds = ref<Set<string>>(new Set());
 const expandedReviewIds = ref<Set<string>>(new Set());
+const openRefineIds = ref<Set<string>>(new Set());
 const dragShotId = ref<string | null>(null);
+const pickingReviewKey = ref<string | null>(null);
 
 const data = computed(() => props.pipeline.data);
 const stageAspectRatio = computed(() => sizesForAspectRatio(data.value.aspectRatio).cssRatio);
@@ -467,18 +544,36 @@ function shotMetaLine(shot: PipelineShot): string {
 }
 
 function aiReviewLiveHint(job: BatchJob): string {
-  const r = job.aiReview;
-  if (!r) return "";
-  if (job.status === "reviewing") return `AI 质检第 ${r.attempts} 轮中…`;
-  if (r.status === "retrying") return `AI 第 ${r.retries}/${r.maxRetries} 次调词重绘`;
-  return "";
+  return aiReviewLiveHintText(job);
 }
 
-function aiReviewBadge(review: JobAiReviewResult): string {
-  if (review.status === "passed") return review.retries > 0 ? `AI 重绘 ${review.retries} 次通过` : "AI 质检通过";
-  if (review.status === "exhausted") return `重绘 ${review.retries} 次未达标`;
-  if (review.status === "error") return "AI 质检异常";
-  return "AI 质检中";
+function reviewCandidatesFor(shot: PipelineShot) {
+  return getReviewCandidates(liveJobFor(shot)?.aiReview);
+}
+
+function isCurrentReviewAttempt(shot: PipelineShot, attempt: number): boolean {
+  return getSelectedReviewAttempt(liveJobFor(shot)?.aiReview) === attempt;
+}
+
+function openShotReviewPicker(shot: PipelineShot, initialAttempt?: number) {
+  const job = liveJobFor(shot);
+  if (!job) return;
+  openReviewPicker(job.batchId, job.id, initialAttempt);
+}
+
+async function quickPickShotAttempt(shot: PipelineShot, attempt: number) {
+  const job = liveJobFor(shot);
+  if (!job || pickingReviewKey.value) return;
+  const key = `${job.id}:${attempt}`;
+  pickingReviewKey.value = key;
+  try {
+    await controlBatch(job.batchId, "select-review-attempt", { jobId: job.id, attempt });
+    pushToast({ kind: "success", text: `已将「${shot.name}」切换为第 ${attempt} 轮生成图` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    pickingReviewKey.value = null;
+  }
 }
 
 function characterName(charId: string): string {
@@ -507,6 +602,13 @@ function toggleReviewDetail(shotId: string) {
   expandedReviewIds.value = next;
 }
 
+function toggleRefineOpen(shotId: string) {
+  const next = new Set(openRefineIds.value);
+  if (next.has(shotId)) next.delete(shotId);
+  else next.add(shotId);
+  openRefineIds.value = next;
+}
+
 function updateShot(shotId: string, patch: Partial<PipelineShot>) {
   emit("mutate", draft => {
     const target = draft.shots.find(s => s.id === shotId);
@@ -515,7 +617,8 @@ function updateShot(shotId: string, patch: Partial<PipelineShot>) {
 }
 
 function onShotDurationInput(shotId: string, e: Event) {
-  const n = Math.min(10, Math.max(2, Math.round(Number((e.target as HTMLInputElement).value) || 5)));
+  const raw = Number((e.target as HTMLInputElement).value);
+  const n = Number.isFinite(raw) ? Math.min(10, Math.max(1.5, Math.round(raw * 2) / 2)) : 5;
   updateShot(shotId, { durationSec: n });
 }
 
@@ -1058,30 +1161,45 @@ function openShotLightbox(clickedIdx: number) {
           flex-direction: column;
           gap: 5px;
 
-          .reviewToggleBtn {
+          .reviewSummaryRow {
             display: flex;
             align-items: center;
             gap: 6px;
-            padding: 4px 6px;
-            border: 1px solid var(--studioBorder);
-            border-radius: var(--studioRadiusSm);
-            background: var(--studioBgElevated);
-            cursor: pointer;
-            text-align: left;
             min-width: 0;
 
-            .reviewReason {
+            .reviewToggleBtn {
+              flex: 1;
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              padding: 4px 6px;
+              border: 1px solid var(--studioBorder);
+              border-radius: var(--studioRadiusSm);
+              background: var(--studioBgElevated);
+              cursor: pointer;
+              text-align: left;
+              min-width: 0;
+
+              .reviewReason {
+                font-size: 11.5px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              }
+            }
+
+            .reviewPickBtn {
+              flex-shrink: 0;
+              height: 27px;
+              padding: 0 8px;
               font-size: 11.5px;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              white-space: nowrap;
             }
           }
 
           .reviewHistoryList {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 6px;
             padding: 6px 8px;
             border-radius: var(--studioRadiusSm);
             background: var(--studioBgElevated);
@@ -1089,9 +1207,60 @@ function openShotLightbox(clickedIdx: number) {
 
             .reviewStepLine {
               display: flex;
-              align-items: center;
-              flex-wrap: wrap;
-              gap: 5px;
+              align-items: flex-start;
+              gap: 8px;
+              padding: 4px;
+              border-radius: var(--studioRadiusSm);
+
+              &.currentStep {
+                background: var(--studioAccentSoft);
+              }
+
+              .reviewStepThumbBtn {
+                width: 48px;
+                height: 36px;
+                padding: 0;
+                border-radius: var(--studioRadiusSm);
+                border: 1px solid var(--studioBorderStrong);
+                overflow: hidden;
+                background: var(--studioBgImage);
+                cursor: pointer;
+                flex-shrink: 0;
+
+                img {
+                  width: 100%;
+                  height: 100%;
+                  object-fit: cover;
+                  display: block;
+                }
+              }
+
+              .reviewStepBody {
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 3px;
+
+                .reviewStepHead {
+                  display: flex;
+                  align-items: center;
+                  flex-wrap: wrap;
+                  gap: 5px;
+
+                  .stepPickBtn {
+                    height: 22px;
+                    padding: 0 6px;
+                    font-size: 11px;
+                    margin-left: auto;
+                  }
+                }
+
+                .reviewStepText {
+                  line-height: 1.45;
+                  overflow-wrap: anywhere;
+                }
+              }
             }
           }
         }

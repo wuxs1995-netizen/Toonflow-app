@@ -186,6 +186,7 @@
         :rewritingEpisodeId="rewritingEpisodeId"
         :openingEpisodeId="openingEpisodeId"
         :uploading="uploadingAsset"
+        :generatingCharacters="submittingStoryCharacters"
         :concatting="storyConcatting"
         :concatElapsedMs="storyConcatElapsedMs"
         :expandSystemPrompt="storyExpandSystemPrompt"
@@ -194,6 +195,8 @@
         @pickStoryCharacter="id => openPicker({ kind: 'storyCharacter', characterId: id })"
         @uploadStoryCharacter="id => triggerUpload({ kind: 'storyCharacter', characterId: id })"
         @dropStoryCharacterFiles="handleDropStoryCharacterFiles"
+        @generateStoryCharacter="id => handleSubmitStoryCharacters([id], true)"
+        @generateAllStoryCharacters="handleSubmitStoryCharacters()"
         @runExpand="handleExpandStory"
         @stopExpand="stopExpandStory"
         @rewriteEpisode="handleRewriteStoryEpisode"
@@ -279,16 +282,19 @@
           <pipelinePlanStep
             v-if="activeStep === 'plan'"
             :pipeline="activePipeline"
+            :batches="batches"
             :planning="planning"
             :planElapsedMs="planElapsedMs"
             :lastPlanDurationMs="lastPlanDurationMs"
             :planError="planError"
             :uploading="uploadingAsset"
+            :generatingCharacters="submittingStoryCharacters"
             :planSystemPrompt="planSystemPrompt"
             :defaultPlanPrompt="bootstrap?.defaultPipelinePlanSystemPrompt || ''"
             @mutate="mutatePipeline"
             @pickCharacterImage="openPickerForCharacter"
             @uploadCharacterImage="triggerUploadForCharacter"
+            @generateCharacterImage="handleGeneratePipelineCharacter"
             @dropCharacterFiles="handleDropCharacterFiles"
             @runPlan="handleRunPlan"
             @stopPlan="stopPlan"
@@ -353,8 +359,10 @@
             @mutate="mutatePipeline"
             @generateVideoPrompts="handleGenerateVideoPrompts"
             @generateSingleShotPrompt="handleGenerateSingleShotVideoPrompt"
+            @generateSingleGroupPrompt="handleGenerateSingleGroupVideoPrompt"
             @stopGeneratePrompts="stopGenerateVideoPrompts"
             @submitSingleShotVideo="handleSubmitSingleShotVideo"
+            @submitSingleGroupVideo="handleSubmitSingleGroupVideo"
             @manualConcat="handleManualConcat"
             @stopConcat="stopConcat"
             @goShots="goToStep('shots')"
@@ -555,6 +563,7 @@ import {
   isSceneEffectiveReady,
   isShotEffectiveReady,
   makePipelineId,
+  resolveShotVideo,
   validatePipelineImageFile,
 } from "../components/pipeline/pipelineHelpers";
 import pipelineInspector from "../components/pipeline/pipelineInspector.vue";
@@ -573,6 +582,8 @@ import type {
   PipelineScene,
   PipelineShot,
   PipelineStep,
+  PipelineVideoMode,
+  ShotTransitionType,
   VideoPipelineData,
   VideoPipelineRecord,
   VideoStoryData,
@@ -652,6 +663,7 @@ const planError = ref("");
 const planAbort = shallowRef<AbortController>();
 let planTimer: number | null = null;
 
+const submittingStoryCharacters = ref(false);
 const submittingAssets = ref(false);
 const submittingShots = ref(false);
 const submittingVideo = ref(false);
@@ -752,6 +764,22 @@ watch(
         const tEp = localStory.value.data.episodes.find(e => e.id === sEp.id);
         if (tEp && sEp.pipelineId && !tEp.pipelineId) tEp.pipelineId = sEp.pipelineId;
       }
+      for (const sChar of found.data.characters) {
+        const tChar = localStory.value.data.characters.find(c => c.id === sChar.id);
+        if (!tChar) continue;
+        const sameJob = Boolean(tChar.jobId && tChar.jobId === sChar.jobId);
+        if (sameJob || (!tChar.baseImage && sChar.baseImage)) {
+          tChar.batchId = sChar.batchId ?? null;
+          tChar.jobId = sChar.jobId ?? null;
+          tChar.seed = sChar.seed ?? null;
+          tChar.status = sChar.status ?? tChar.status;
+          tChar.error = sChar.error ?? null;
+          if (sChar.baseImage) {
+            tChar.baseImage = clonePlain(sChar.baseImage);
+            tChar.imageVersion = sChar.imageVersion ?? tChar.imageVersion ?? null;
+          }
+        }
+      }
     }
   },
   { immediate: true, deep: true },
@@ -802,6 +830,22 @@ function mergeServerRuntimeFields(target: VideoPipelineRecord, server: VideoPipe
     target.data.mergedH3Prompt = server.data.mergedH3Prompt;
     target.data.mergedH3PromptDurationMs = server.data.mergedH3PromptDurationMs;
   }
+  for (const sChar of server.data.characters) {
+    const tChar = target.data.characters.find(c => c.id === sChar.id);
+    if (!tChar) continue;
+    const sameJob = Boolean(tChar.jobId && tChar.jobId === sChar.jobId);
+    if (sameJob || (!tChar.baseImage && sChar.baseImage)) {
+      tChar.batchId = sChar.batchId ?? null;
+      tChar.jobId = sChar.jobId ?? null;
+      tChar.seed = sChar.seed ?? null;
+      tChar.status = sChar.status ?? tChar.status;
+      tChar.error = sChar.error ?? null;
+      if (sChar.baseImage) {
+        tChar.baseImage = clonePlain(sChar.baseImage);
+        tChar.imageVersion = sChar.imageVersion ?? tChar.imageVersion ?? null;
+      }
+    }
+  }
   for (const sLook of server.data.looks) {
     const tLook = target.data.looks.find(l => l.id === sLook.id);
     if (tLook) {
@@ -841,10 +885,33 @@ function mergeServerRuntimeFields(target: VideoPipelineRecord, server: VideoPipe
       tShot.error = sShot.error;
       tShot.videoBatchId = sShot.videoBatchId;
       tShot.videoJobId = sShot.videoJobId;
+      tShot.videoOutputFolder = sShot.videoOutputFolder ?? tShot.videoOutputFolder ?? null;
       tShot.videoOutputFile = sShot.videoOutputFile;
+      tShot.videoUpdatedAt = sShot.videoUpdatedAt ?? tShot.videoUpdatedAt ?? null;
+      if (sShot.videoTakes?.length) {
+        tShot.videoTakes = clonePlain(sShot.videoTakes);
+      }
       if (sShot.h3Prompt && !tShot.h3Prompt) {
         tShot.h3Prompt = sShot.h3Prompt;
         tShot.h3PromptDurationMs = sShot.h3PromptDurationMs;
+      }
+    }
+  }
+  if (server.data.videoGroups?.length && target.data.videoGroups?.length) {
+    for (const sGroup of server.data.videoGroups) {
+      const tGroup = target.data.videoGroups.find(g => g.id === sGroup.id);
+      if (!tGroup) continue;
+      tGroup.videoBatchId = sGroup.videoBatchId ?? null;
+      tGroup.videoJobId = sGroup.videoJobId ?? null;
+      tGroup.videoOutputFolder = sGroup.videoOutputFolder ?? tGroup.videoOutputFolder ?? null;
+      tGroup.videoOutputFile = sGroup.videoOutputFile ?? null;
+      tGroup.videoUpdatedAt = sGroup.videoUpdatedAt ?? tGroup.videoUpdatedAt ?? null;
+      if (sGroup.videoTakes?.length) {
+        tGroup.videoTakes = clonePlain(sGroup.videoTakes);
+      }
+      if (sGroup.h3Prompt && !tGroup.h3Prompt) {
+        tGroup.h3Prompt = sGroup.h3Prompt;
+        tGroup.h3PromptDurationMs = sGroup.h3PromptDurationMs;
       }
     }
   }
@@ -1036,15 +1103,75 @@ async function handleExpandStory() {
         aspectRatio: d.aspectRatio,
         styleLabel: style.label,
         stylePrompt: style.imagePrompt,
-        characters: d.characters.map(c => ({ name: c.name, description: c.description })),
+        characters: d.characters.map(c => ({
+          name: c.name,
+          description: c.description,
+          hasImage: Boolean(c.baseImage),
+        })),
         systemPrompt: storyExpandSystemPrompt.value.trim() || bootstrap.value?.defaultStoryExpandSystemPrompt || undefined,
       },
       controller.signal,
     );
     if (controller.signal.aborted) return;
 
+    let finalCharCount = current.data.characters.length;
+    let pendingPlaceholderCount = 0;
+
     mutateStory(draft => {
       draft.outline = expanded.outline;
+      if (expanded.characters.length > 0) {
+        const previous = draft.characters;
+        const claimed = new Set<string>();
+        const merged: PipelineCharacter[] = [];
+
+        for (const item of expanded.characters) {
+          let matched: PipelineCharacter | undefined;
+          if (item.existingIndex && item.existingIndex >= 1 && item.existingIndex <= previous.length) {
+            const candidate = previous[item.existingIndex - 1];
+            if (candidate && !claimed.has(candidate.id)) matched = candidate;
+          }
+          if (!matched && item.name.trim()) {
+            const normalizedName = item.name.trim();
+            matched = previous.find(c => !claimed.has(c.id) && c.name.trim() === normalizedName);
+          }
+
+          if (matched) {
+            claimed.add(matched.id);
+            const hasDefaultName = !matched.name.trim() || /^角色\s*\d+$/.test(matched.name.trim());
+            merged.push({
+              ...matched,
+              name: matched.baseImage && !hasDefaultName ? matched.name : (item.name || matched.name),
+              description: matched.description.trim() ? matched.description : item.description,
+              portraitPrompt: matched.portraitPrompt?.trim() ? matched.portraitPrompt : item.portraitPrompt,
+            });
+          } else {
+            merged.push({
+              id: makePipelineId("char"),
+              name: item.name,
+              description: item.description,
+              baseImage: null,
+              portraitPrompt: item.portraitPrompt,
+              batchId: null,
+              jobId: null,
+              seed: null,
+              imageVersion: null,
+              status: "idle",
+              error: null,
+            });
+          }
+        }
+
+        // 保留用户已绑图但未被 AI 显式引用的旧角色，避免静默丢图。
+        for (const oldChar of previous) {
+          if (!claimed.has(oldChar.id) && oldChar.baseImage) {
+            merged.push(oldChar);
+          }
+        }
+        draft.characters = merged;
+      }
+      finalCharCount = draft.characters.length;
+      pendingPlaceholderCount = draft.characters.filter(c => !c.baseImage).length;
+
       draft.episodes = expanded.episodes.map((ep, idx) => ({
         id: makePipelineId("ep"),
         episodeNumber: idx + 1,
@@ -1054,14 +1181,20 @@ async function handleExpandStory() {
         suggestedShots: ep.suggestedShots,
         pipelineId: null,
       }));
-      if (expanded.title && current.title.startsWith("新系列故事")) {
+      if (
+        expanded.title
+        && (!current.title.trim() || current.title.startsWith("未命名") || current.title.startsWith("新系列故事"))
+      ) {
         current.title = expanded.title;
       }
     });
     await flushStorySave();
+    const charSummary = finalCharCount > 0
+      ? `确定 ${finalCharCount} 位全局基础人物${pendingPlaceholderCount > 0 ? `（${pendingPlaceholderCount} 位已占位，可生成或从人物库选用）` : ""}，`
+      : "";
     pushToast({
       kind: "success",
-      text: `已拓展完整故事并规划 ${expanded.episodes.length} 集剧集（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）`,
+      text: `故事拓展完成：${charSummary}规划 ${expanded.episodes.length} 集剧集（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）`,
     });
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -1162,6 +1295,57 @@ async function handleOpenStoryEpisode(episodeId: string) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
     openingEpisodeId.value = null;
+  }
+}
+
+async function handleSubmitStoryCharacters(characterIds?: string[], force = false) {
+  const current = activeStory.value;
+  if (!current || submittingStoryCharacters.value) return;
+  submittingStoryCharacters.value = true;
+  try {
+    await flushStorySave();
+    const res = await studioApi.submitStoryCharacters({
+      storyId: current.id,
+      ...(characterIds?.length ? { characterIds } : {}),
+      force,
+    });
+    upsertStory(res.story);
+    if (localStory.value?.id === res.story.id) {
+      localStory.value = clonePlain(res.story);
+      storyDirty = false;
+    }
+    await refreshBatches();
+    pushToast({
+      kind: res.batch ? "success" : "info",
+      text: res.batch
+        ? `已提交 ${res.batch.items.length} 位基础人物的生成任务到队列`
+        : "所有基础人物均已配图",
+    });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingStoryCharacters.value = false;
+  }
+}
+
+async function handleGeneratePipelineCharacter(characterId: string) {
+  const current = activePipeline.value;
+  if (!current?.data.storyId || submittingStoryCharacters.value) return;
+  submittingStoryCharacters.value = true;
+  try {
+    await flushSave();
+    const res = await studioApi.submitStoryCharacters({
+      storyId: current.data.storyId,
+      characterIds: [characterId],
+      force: true,
+    });
+    upsertStory(res.story);
+    await Promise.all([refreshBatches(), refreshPipelines(current.workspaceRoot)]);
+    pushToast({ kind: "success", text: "已提交该基础人物的生成任务到队列" });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    submittingStoryCharacters.value = false;
   }
 }
 
@@ -1346,9 +1530,9 @@ const finalVideoCount = computed(() => {
 });
 
 const singleVideoSavedCount = computed(() => {
-  const d = activePipeline.value?.data;
-  if (!d) return 0;
-  return d.shots.filter(s => findLiveJob(batches.value, s.videoBatchId, s.videoJobId)?.status === "saved").length;
+  const current = activePipeline.value;
+  if (!current) return 0;
+  return current.data.shots.filter(s => Boolean(resolveShotVideo(current, s, batches.value))).length;
 });
 
 const stepItems = computed(() => {
@@ -1441,12 +1625,24 @@ const selectedReadyShotsForVideo = computed(() => {
   return picked.length ? picked : ready;
 });
 
+const validVideoGroups = computed(() => {
+  const d = activePipeline.value?.data;
+  if (!d?.videoGroups?.length) return [];
+  const readyIds = new Set(d.shots.filter(isShotEffectiveReady).map(s => s.id));
+  return d.videoGroups
+    .map(g => ({ ...g, shotIds: g.shotIds.filter(id => readyIds.has(id)) }))
+    .filter(g => g.shotIds.length > 0 && g.shotIds.length <= 9);
+});
+
 const canSubmitVideoAction = computed(() => {
   const d = activePipeline.value?.data;
   if (!d || submittingVideo.value || generatingVideoPrompts.value || !h3ModelsReady.value) return false;
   if (!selectedReadyShotsForVideo.value.length) return false;
   if (d.videoMode === "merged") {
     return selectedReadyShotsForVideo.value.length <= 9 && Boolean(d.mergedH3Prompt.trim());
+  }
+  if (d.videoMode === "grouped") {
+    return validVideoGroups.value.length > 0 && validVideoGroups.value.every(g => Boolean(g.h3Prompt.trim()));
   }
   return selectedReadyShotsForVideo.value.every(s => Boolean(s.h3Prompt.trim()));
 });
@@ -1456,6 +1652,9 @@ const videoFooterBtnText = computed(() => {
   if (!d) return "生成视频";
   if (submittingVideo.value) return "提交中…";
   if (d.videoMode === "merged") return `生成多镜合集视频 (${selectedReadyShotsForVideo.value.length} 镜)`;
+  if (d.videoMode === "grouped") {
+    return `生成 ${validVideoGroups.value.length} 场分组视频${d.autoConcat && validVideoGroups.value.length >= 2 ? "并拼接" : ""}`;
+  }
   return `生成 ${selectedReadyShotsForVideo.value.length} 条分镜视频${d.autoConcat && selectedReadyShotsForVideo.value.length >= 2 ? "并拼接" : ""}`;
 });
 
@@ -1473,9 +1672,13 @@ const footerSummary = computed(() => {
   if (activeStep.value === "shots") {
     return `分镜图已出 ${readyShotCount.value} / ${d.shots.length} · 尺寸 ${d.imageSize}`;
   }
-  return d.videoMode === "merged"
-    ? `多镜直出模式 · ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}`
-    : `逐镜模式 · 已选 ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}${d.autoConcat ? " · 自动拼接" : ""}`;
+  if (d.videoMode === "merged") {
+    return `全集直出模式 · ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}`;
+  }
+  if (d.videoMode === "grouped") {
+    return `场次分组模式 · ${validVideoGroups.value.length} 场 (${selectedReadyShotsForVideo.value.length} 镜) · ${d.h3Size}${d.autoConcat ? " · 自动拼接" : ""}`;
+  }
+  return `逐镜模式 · 已选 ${selectedReadyShotsForVideo.value.length} 镜 · ${d.h3Size}${d.autoConcat ? " · 自动拼接" : ""}`;
 });
 
 async function handleCreateProject() {
@@ -1564,7 +1767,14 @@ function applyImageSourceToTarget(target: ImageTarget, source: PipelineImageSour
     mutateStory(draft => {
       if (target.characterId) {
         const char = draft.characters.find(c => c.id === target.characterId);
-        if (char) char.baseImage = source;
+        if (char) {
+          char.baseImage = source;
+          char.batchId = null;
+          char.jobId = null;
+          char.status = "ready";
+          char.error = null;
+          char.imageVersion = Date.now();
+        }
       } else {
         const nextIdx = draft.characters.length + 1;
         const guessedName = defaultLabel?.replace(/\.[^.]+$/, "").slice(0, 20) || `角色 ${nextIdx}`;
@@ -1573,6 +1783,13 @@ function applyImageSourceToTarget(target: ImageTarget, source: PipelineImageSour
           name: guessedName,
           description: "",
           baseImage: source,
+          portraitPrompt: "",
+          batchId: null,
+          jobId: null,
+          seed: null,
+          imageVersion: Date.now(),
+          status: "ready",
+          error: null,
         });
         if (draft.characters.length === 1 && source.kind === "workspace" && !draft.storyFolder) {
           draft.parentFolder = source.folder === "." ? "." : source.folder.split("/")[0]!;
@@ -1585,7 +1802,14 @@ function applyImageSourceToTarget(target: ImageTarget, source: PipelineImageSour
     if (target.kind === "character") {
       if (target.characterId) {
         const char = draft.characters.find(c => c.id === target.characterId);
-        if (char) char.baseImage = source;
+        if (char) {
+          char.baseImage = source;
+          char.batchId = null;
+          char.jobId = null;
+          char.status = "ready";
+          char.error = null;
+          char.imageVersion = Date.now();
+        }
       } else {
         const nextIdx = draft.characters.length + 1;
         const guessedName = defaultLabel?.replace(/\.[^.]+$/, "").slice(0, 20) || `角色 ${nextIdx}`;
@@ -1594,6 +1818,13 @@ function applyImageSourceToTarget(target: ImageTarget, source: PipelineImageSour
           name: guessedName,
           description: "",
           baseImage: source,
+          portraitPrompt: "",
+          batchId: null,
+          jobId: null,
+          seed: null,
+          imageVersion: Date.now(),
+          status: "ready",
+          error: null,
         };
         draft.characters.push(char);
         if (draft.characters.length === 1 && source.kind === "workspace" && !draft.outputFolder) {
@@ -1696,13 +1927,23 @@ async function uploadFilesForTarget(files: File[], target: ImageTarget) {
   try {
     const batch = target.kind === "character" && target.characterId === null ? files.slice(0, 6) : files.slice(0, 1);
     await Promise.all(batch.map(validatePipelineImageFile));
+    const parentStoryId = target.kind === "character" ? current.data.storyId : null;
     for (const file of batch) {
-      const uploaded = await studioApi.uploadPipelineAsset(current.id, file);
-      applyImageSourceToTarget(
-        target,
-        { kind: "pipelineAsset", assetId: uploaded.assetId, filename: uploaded.filename },
-        file.name,
-      );
+      if (parentStoryId) {
+        const uploaded = await studioApi.uploadStoryAsset(parentStoryId, file);
+        applyImageSourceToTarget(
+          target,
+          { kind: "storyAsset", storyId: parentStoryId, assetId: uploaded.assetId, filename: uploaded.filename },
+          file.name,
+        );
+      } else {
+        const uploaded = await studioApi.uploadPipelineAsset(current.id, file);
+        applyImageSourceToTarget(
+          target,
+          { kind: "pipelineAsset", assetId: uploaded.assetId, filename: uploaded.filename },
+          file.name,
+        );
+      }
     }
     await flushSave();
   } catch (error) {
@@ -1712,8 +1953,8 @@ async function uploadFilesForTarget(files: File[], target: ImageTarget) {
   }
 }
 
-async function handleDropStoryCharacterFiles(files: File[]) {
-  await uploadFilesForTarget(files, { kind: "storyCharacter", characterId: null });
+async function handleDropStoryCharacterFiles(files: File[], characterId: string | null = null) {
+  await uploadFilesForTarget(files, { kind: "storyCharacter", characterId });
 }
 
 async function handleUploadInputChange(e: Event) {
@@ -1927,6 +2168,9 @@ async function handleRunPlan() {
           prompt: item.prompt,
           videoMotion: item.videoMotion,
           durationSec: item.durationSec,
+          ...(item.entryCue ? { entryCue: item.entryCue } : {}),
+          ...(item.exitCue ? { exitCue: item.exitCue } : {}),
+          ...(item.transitionOut ? { transitionOut: item.transitionOut } : {}),
           refs,
           outputFolder: null,
           outputFile: null,
@@ -1948,6 +2192,8 @@ async function handleRunPlan() {
       draft.scenes = newScenes;
       draft.shots = newShots;
       draft.mergedH3Prompt = "";
+      draft.videoDirecting = null;
+      draft.videoGroups = [];
       if (plan.title && current.title.startsWith("新视频项目")) {
         current.title = plan.title;
       }
@@ -2074,7 +2320,13 @@ function stopVideoPromptTimer() {
   }
 }
 
-async function runGenerateVideoPrompts(payload: { mode: "perShot" | "merged"; shotIds?: string[]; overwrite: boolean }) {
+async function runGenerateVideoPrompts(payload: {
+  mode: PipelineVideoMode;
+  shotIds?: string[];
+  groupIds?: string[];
+  overwrite: boolean;
+  replanDirecting?: boolean;
+}) {
   const current = activePipeline.value;
   if (!current || generatingVideoPrompts.value) return;
   await flushSave();
@@ -2095,7 +2347,9 @@ async function runGenerateVideoPrompts(payload: { mode: "perShot" | "merged"; sh
         pipelineId: current.id,
         mode: payload.mode,
         shotIds: payload.shotIds,
+        groupIds: payload.groupIds,
         overwrite: payload.overwrite,
+        replanDirecting: payload.replanDirecting,
         h3SingleSystemPrompt: h3SingleSysPrompt.value.trim() || undefined,
         h3MultiSystemPrompt: h3MultiSysPrompt.value.trim() || undefined,
       },
@@ -2105,7 +2359,7 @@ async function runGenerateVideoPrompts(payload: { mode: "perShot" | "merged"; sh
     upsertPipeline(res.pipeline);
     localPipeline.value = clonePlain(res.pipeline);
     dirty = false;
-    pushToast({ kind: "success", text: `H3 视频提示词生成完成（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）` });
+    pushToast({ kind: "success", text: `全集统筹与 H3 视频提示词生成完成（耗时 ${formatDuration(Math.round(performance.now() - startedAt))}）` });
   } catch (error) {
     if (!controller.signal.aborted) {
       videoPromptError.value = error instanceof Error ? error.message : String(error);
@@ -2117,7 +2371,7 @@ async function runGenerateVideoPrompts(payload: { mode: "perShot" | "merged"; sh
   }
 }
 
-async function handleGenerateVideoPrompts(opts: { mode: "perShot" | "merged"; overwrite: boolean }) {
+async function handleGenerateVideoPrompts(opts: { mode: PipelineVideoMode; overwrite: boolean; replanDirecting?: boolean }) {
   await runGenerateVideoPrompts(opts);
 }
 
@@ -2125,11 +2379,15 @@ async function handleGenerateSingleShotVideoPrompt(shotId: string) {
   await runGenerateVideoPrompts({ mode: "perShot", shotIds: [shotId], overwrite: true });
 }
 
+async function handleGenerateSingleGroupVideoPrompt(groupId: string) {
+  await runGenerateVideoPrompts({ mode: "grouped", groupIds: [groupId], overwrite: true });
+}
+
 function stopGenerateVideoPrompts() {
   videoPromptAbort.value?.abort();
 }
 
-async function handleSubmitVideo(opts: { shotIds?: string[] } = {}) {
+async function handleSubmitVideo(opts: { shotIds?: string[]; groupIds?: string[]; mode?: PipelineVideoMode } = {}) {
   const current = activePipeline.value;
   if (!current || submittingVideo.value) return;
   submittingVideo.value = true;
@@ -2137,8 +2395,9 @@ async function handleSubmitVideo(opts: { shotIds?: string[] } = {}) {
     await flushSave();
     const res = await studioApi.submitPipelineVideo({
       pipelineId: current.id,
-      mode: current.data.videoMode,
+      mode: opts.mode ?? current.data.videoMode,
       shotIds: opts.shotIds,
+      groupIds: opts.groupIds,
     });
     if (res.pipeline) upsertPipeline(res.pipeline);
     await refreshBatches();
@@ -2151,7 +2410,11 @@ async function handleSubmitVideo(opts: { shotIds?: string[] } = {}) {
 }
 
 async function handleSubmitSingleShotVideo(shotId: string) {
-  await handleSubmitVideo({ shotIds: [shotId] });
+  await handleSubmitVideo({ shotIds: [shotId], mode: "perShot" });
+}
+
+async function handleSubmitSingleGroupVideo(groupId: string) {
+  await handleSubmitVideo({ groupIds: [groupId], mode: "grouped" });
 }
 
 function stopConcatTimer() {
@@ -2161,9 +2424,25 @@ function stopConcatTimer() {
   }
 }
 
-async function handleManualConcat(payload: { folder: string; filenames: string[] }) {
+async function handleManualConcat(payload: {
+  folder: string;
+  filenames: string[];
+  clips?: {
+    folder: string;
+    filename: string;
+    trimStartSec?: number;
+    trimEndSec?: number;
+    speed?: number;
+    muteAudio?: boolean;
+  }[];
+  transitions?: ShotTransitionType[];
+  transitionDurations?: number[];
+  loudnorm?: boolean;
+}) {
   const current = activePipeline.value;
-  if (!current || concatting.value || payload.filenames.length < 2) return;
+  const clipCount = payload.clips?.length ?? payload.filenames.length;
+  if (!current || concatting.value || clipCount < 2) return;
+  await flushSave();
   const controller = new AbortController();
   concatAbort.value = controller;
   concatting.value = true;
@@ -2180,13 +2459,18 @@ async function handleManualConcat(payload: { folder: string; filenames: string[]
         root: current.workspaceRoot,
         folder: payload.folder,
         filenames: payload.filenames,
+        ...(payload.clips?.length ? { clips: payload.clips } : {}),
+        ...(payload.transitions?.length ? { transitions: payload.transitions } : {}),
+        ...(payload.transitionDurations?.length ? { transitionDurations: payload.transitionDurations } : {}),
+        ...(payload.loudnorm !== undefined ? { loudnorm: payload.loudnorm } : {}),
         pipelineId: current.id,
       },
       controller.signal,
     );
     if (controller.signal.aborted) return;
+    if (res.pipeline) upsertPipeline(res.pipeline);
     await refreshBatches();
-    await refreshPipelines(current.workspaceRoot);
+    if (!res.pipeline) await refreshPipelines(current.workspaceRoot);
     pushToast({
       kind: "success",
       text: `已拼接 ${res.stitched.clipCount} 条视频为 ${res.stitched.filename}（耗时 ${formatDuration(res.stitched.durationMs)}）`,

@@ -15,7 +15,14 @@ import { comfyAddress, defaultAiConfig, getStudioDataDir, sizes } from "./config
 import { openStudioDb, type StudioDb } from "./db";
 import { createEventHub, type EventHub } from "./events";
 import { ConflictError, buildBatchJobs } from "./jobs";
-import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
+import { concatH3Videos, type ConcatBgmSpec, type ConcatClipSpec, type StitchedVideoRecord } from "./videoConcat";
+import {
+  buildDraftSrtFromPipeline,
+  extractStudioVideoSubtitles,
+  getStudioLocalModelCapabilities,
+  postProcessStudioVideo,
+  type StudioVideoPostOperation,
+} from "./videoPostProcess";
 import { createDefaultPipelineData, createPipelineEngine, type PipelineEngine } from "./pipelineEngine";
 import {
   analyzeImagePrompt,
@@ -39,6 +46,7 @@ import {
 } from "./promptAi";
 import { createQueueEngine, type QueueEngine } from "./queue";
 import {
+  audioMime,
   checkedRoot,
   imageMime,
   promoteInboxFiles,
@@ -46,6 +54,7 @@ import {
   renameResourceFile,
   resourcePath,
   restoreTrashFile,
+  reviewImagePath,
   scanInbox,
   scanResources,
   softDeleteFile,
@@ -59,6 +68,7 @@ import type {
   PipelineAspectRatio,
   PipelineCharacterLook,
   PipelineScene,
+  PipelineVideoTake,
   Recipe,
   ScannedFolder,
   StudioWorkflowBindingInfo,
@@ -79,6 +89,7 @@ import {
 import { ensureDirectory } from "./workspace";
 
 const maxReferenceBytes = 16 * 1024 * 1024;
+const maxAudioAssetBytes = 32 * 1024 * 1024;
 
 interface ScanEntry {
   root: string;
@@ -123,6 +134,56 @@ function matchesImageFormat(bytes: Buffer, type: string | undefined): boolean {
     && bytes.readUInt32LE(4) + 8 === bytes.length
     && bytes.toString("latin1", 8, 12) === "WEBP"
     && ["VP8 ", "VP8L", "VP8X"].includes(bytes.toString("latin1", 12, 16));
+}
+
+function matchesAudioFormat(bytes: Buffer, type: string | undefined): boolean {
+  if (!type || bytes.length < 12) return false;
+  const ascii4 = bytes.toString("latin1", 0, 4);
+  if (type === "audio/wav") return ascii4 === "RIFF" && bytes.toString("latin1", 8, 12) === "WAVE";
+  if (type === "audio/ogg") return ascii4 === "OggS";
+  if (type === "audio/flac") return ascii4 === "fLaC";
+  if (type === "audio/mp4") return bytes.toString("latin1", 4, 8) === "ftyp";
+  if (type === "audio/mpeg") {
+    return ascii4.startsWith("ID3")
+      || (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0);
+  }
+  if (type === "audio/aac") {
+    return bytes[0] === 0xff && (bytes[1]! & 0xf0) === 0xf0;
+  }
+  return false;
+}
+
+function parsePipelineAssetPayload(filename: unknown, contentBase64: unknown): { filename: string; bytes: Buffer; kind: "image" | "audio" } {
+  if (typeof filename !== "string" || !filename || filename.length > 255 || typeof contentBase64 !== "string" || !contentBase64) {
+    throw Object.assign(new Error("资源文件无效"), { status: 400 });
+  }
+  const cleanBase64 = contentBase64.replace(/^data:[^;]+;base64,/i, "");
+  const bytes = Buffer.from(cleanBase64, "base64");
+  if (!bytes.length) throw Object.assign(new Error("资源文件为空"), { status: 400 });
+
+  const imgType = imageMime(filename);
+  if (imgType) {
+    if (bytes.length > maxReferenceBytes) {
+      throw Object.assign(new Error("单张参考图不能超过 16 MB"), { status: 413 });
+    }
+    if (!matchesImageFormat(bytes, imgType)) {
+      throw Object.assign(new Error("参考图格式无效，请上传 PNG、JPEG 或 WebP 图片"), { status: 400 });
+    }
+    return { filename, bytes, kind: "image" };
+  }
+
+  const audType = audioMime(filename);
+  if (audType) {
+    if (bytes.length > maxAudioAssetBytes) {
+      throw Object.assign(new Error("单个音频文件不能超过 32 MB"), { status: 413 });
+    }
+    if (!matchesAudioFormat(bytes, audType)) {
+      throw Object.assign(new Error("音频格式无效，请上传 MP3、WAV、M4A、OGG、FLAC 或 AAC 文件"), { status: 400 });
+    }
+    return { filename, bytes, kind: "audio" };
+  }
+
+  throw Object.assign(new Error("不支持的文件格式，请上传图片（PNG/JPEG/WebP）或音频（MP3/WAV/M4A/OGG/FLAC）"), { status: 400 });
 }
 
 function parseImagePayload(filename: unknown, contentBase64: unknown): { filename: string; bytes: Buffer } {
@@ -227,7 +288,10 @@ async function createRuntime(): Promise<StudioRuntime> {
     getComfyClient: () => comfy,
     getAiRuntime,
     onActivityChange: () => syncMonitor(),
-    onBatchChanged: batch => pipelineEngineRef?.syncBatchToPipeline(batch),
+    onBatchChanged: batch => {
+      pipelineEngineRef?.syncBatchToPipeline(batch);
+      pipelineEngineRef?.syncBatchToStory(batch);
+    },
   });
   queueRef = queue;
 
@@ -802,7 +866,11 @@ export async function concatBatchVideos(
   payload: {
     root?: string;
     folder: string;
-    filenames: string[];
+    filenames?: string[];
+    clips?: ConcatClipSpec[];
+    transitions?: ("cut" | "flashWhite" | "fadeBlack" | "dissolve")[];
+    transitionDurations?: number[];
+    loudnorm?: boolean;
     sourceStoryboardBatchId?: string;
     pipelineId?: string;
     outputTemplate?: string;
@@ -814,10 +882,101 @@ export async function concatBatchVideos(
   if (!isKnownWorkspaceRoot(runtime, targetRoot)) {
     throw new ConflictError("工作目录未注册，请重新扫描");
   }
+
+  let resolvedTransitions = payload.transitions;
+  let resolvedTransitionDurations = payload.transitionDurations;
+  let resolvedClips: ConcatClipSpec[] | undefined = payload.clips;
+  let resolvedLoudnorm = payload.loudnorm ?? true;
+  let resolvedBgm: ConcatBgmSpec | null = null;
+
+  if (payload.pipelineId) {
+    const pipe = runtime.db.getPipeline(payload.pipelineId);
+    if (pipe) {
+      if (payload.loudnorm === undefined) {
+        resolvedLoudnorm = pipe.data.loudnormEnabled !== false;
+      }
+      if (pipe.data.bgm?.assetId) {
+        const bgmAsset = runtime.db.getPipelineAsset(pipe.id, pipe.data.bgm.assetId);
+        if (bgmAsset) {
+          resolvedBgm = {
+            bytes: bgmAsset.bytes,
+            filename: bgmAsset.filename,
+            volume: pipe.data.bgm.volume,
+            ducking: pipe.data.bgm.ducking,
+            fadeOutSec: pipe.data.bgm.fadeOutSec,
+          };
+        }
+      }
+
+      const clipList: ConcatClipSpec[] = resolvedClips?.length
+        ? resolvedClips.map(c => ({ ...c }))
+        : (payload.filenames ?? []).map(filename => ({ folder: payload.folder, filename }));
+
+      if (clipList.length >= 2) {
+        const metaByFile = new Map<string, {
+          transitionOut: "cut" | "flashWhite" | "fadeBlack" | "dissolve";
+          transitionDurationSec?: number;
+          trimStartSec?: number;
+          trimEndSec?: number;
+          speed?: number;
+          muteAudio?: boolean;
+        }>();
+        for (const s of pipe.data.shots) {
+          if (s.videoOutputFile) {
+            const key = `${s.videoOutputFolder || s.outputFolder || pipe.data.outputFolder || "."}/${s.videoOutputFile}`;
+            metaByFile.set(key, {
+              transitionOut: s.transitionOut || "cut",
+              transitionDurationSec: s.transitionDurationSec,
+              trimStartSec: s.trimStartSec,
+              trimEndSec: s.trimEndSec,
+              speed: s.speed,
+              muteAudio: s.muteAudio,
+            });
+          }
+        }
+        for (const g of pipe.data.videoGroups ?? []) {
+          if (g.videoOutputFile) {
+            const key = `${g.videoOutputFolder || pipe.data.outputFolder || "."}/${g.videoOutputFile}`;
+            metaByFile.set(key, {
+              transitionOut: g.transitionOut || "cut",
+              transitionDurationSec: g.transitionDurationSec,
+              trimStartSec: g.trimStartSec,
+              trimEndSec: g.trimEndSec,
+              speed: g.speed,
+              muteAudio: g.muteAudio,
+            });
+          }
+        }
+        resolvedClips = clipList.map(clip => {
+          const meta = metaByFile.get(`${clip.folder}/${clip.filename}`);
+          if (!meta) return clip;
+          return {
+            ...clip,
+            trimStartSec: clip.trimStartSec ?? meta.trimStartSec,
+            trimEndSec: clip.trimEndSec ?? meta.trimEndSec,
+            speed: clip.speed ?? meta.speed,
+            muteAudio: clip.muteAudio ?? meta.muteAudio,
+          };
+        });
+        if (!resolvedTransitions?.length) {
+          resolvedTransitions = clipList.slice(0, -1).map(c => metaByFile.get(`${c.folder}/${c.filename}`)?.transitionOut ?? "cut");
+        }
+        if (!resolvedTransitionDurations?.length) {
+          resolvedTransitionDurations = clipList.slice(0, -1).map(c => metaByFile.get(`${c.folder}/${c.filename}`)?.transitionDurationSec ?? 0);
+        }
+      }
+    }
+  }
+
   const stitched = await concatH3Videos({
     workspaceRoot: targetRoot,
     folder: payload.folder,
-    filenames: payload.filenames,
+    filenames: resolvedClips ? undefined : payload.filenames,
+    clips: resolvedClips,
+    transitions: resolvedTransitions,
+    transitionDurations: resolvedTransitionDurations,
+    loudnorm: resolvedLoudnorm,
+    bgm: resolvedBgm,
     outputTemplate: payload.outputTemplate,
     batchId: payload.sourceStoryboardBatchId ?? null,
     db: runtime.db,
@@ -839,14 +998,16 @@ export async function concatBatchVideos(
     }
   }
 
+  let pipeline: VideoPipelineRecord | null = null;
   if (payload.pipelineId) {
     runtime.pipelineEngine.recordStitchedVideo(payload.pipelineId, stitched);
+    pipeline = runtime.db.getPipeline(payload.pipelineId);
   }
 
   runtime.events.emit("resources:changed", { root: targetRoot, folder: payload.folder, mode: "h3" });
   const batches = runtime.queue.listBatches();
   runtime.events.emit("queue:updated", { batches });
-  return { stitched, batches };
+  return { stitched, batches, ...(pipeline ? { pipeline } : {}) };
 }
 
 export async function startAiDraft(payload: {
@@ -1087,6 +1248,25 @@ export async function streamBatchPreview(req: Request, res: Response, batchId: s
   res.status(404).json({ code: 404, data: null, message: "预览不可用" });
 }
 
+export async function streamReviewImage(
+  req: Request,
+  res: Response,
+  batchId: string,
+  jobId: string,
+  attempt: number,
+) {
+  const runtime = await getRuntime();
+  const batch = runtime.queue.getBatch(batchId);
+  const job = batch?.items.find(item => item.id === jobId);
+  const target = job?.aiReview?.history?.find(item => item.attempt === attempt);
+  if (!batch || !job || !target?.imageFile) {
+    res.status(404).json({ code: 404, data: null, message: "质检过程图像不存在" });
+    return;
+  }
+  const file = await reviewImagePath(batch.workspaceRoot, target.imageFile);
+  await streamMediaFile(req, res, file, imageMime(target.imageFile) || "image/png", true);
+}
+
 export async function streamBatchAsset(_req: Request, res: Response, batchId: string, assetId: string) {
   const runtime = await getRuntime();
   const asset = runtime.db.getBatchAsset(batchId, assetId);
@@ -1103,18 +1283,39 @@ export async function streamBatchAsset(_req: Request, res: Response, batchId: st
   res.end(asset.bytes);
 }
 
-export async function streamPipelineAsset(_req: Request, res: Response, pipelineId: string, assetId: string) {
+export async function streamPipelineAsset(req: Request, res: Response, pipelineId: string, assetId: string) {
   const runtime = await getRuntime();
   const asset = runtime.db.getPipelineAsset(pipelineId, assetId);
   if (!asset) {
-    res.status(404).json({ code: 404, data: null, message: "流水线参考图不存在" });
+    res.status(404).json({ code: 404, data: null, message: "流水线资源不存在" });
     return;
   }
-  const type = imageMime(asset.filename) || "application/octet-stream";
+  const audType = audioMime(asset.filename);
+  const type = imageMime(asset.filename) || audType || "application/octet-stream";
+  const totalSize = asset.bytes.byteLength;
+  if (audType && typeof req.headers.range === "string") {
+    const range = byteRange(req.headers.range, totalSize);
+    if (!range) {
+      res.writeHead(416, { "Content-Range": `bytes */${totalSize}` });
+      res.end();
+      return;
+    }
+    const slice = asset.bytes.subarray(range.start, range.end + 1);
+    res.writeHead(206, {
+      "Content-Type": type,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "Content-Length": slice.byteLength,
+      "Content-Range": `bytes ${range.start}-${range.end}/${totalSize}`,
+    });
+    res.end(slice);
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": type,
+    ...(audType ? { "Accept-Ranges": "bytes" } : {}),
     "Cache-Control": "private, max-age=31536000, immutable",
-    "Content-Length": asset.bytes.byteLength,
+    "Content-Length": totalSize,
   });
   res.end(asset.bytes);
 }
@@ -1168,6 +1369,156 @@ export async function createPipeline(payload: {
   return created;
 }
 
+function mergeUniqueIds(primary: string[] | undefined, fallback: string[] | undefined, limit = 40): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...(primary ?? []), ...(fallback ?? [])]) {
+    if (typeof id === "string" && id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+function mergeVideoTakes(existing: PipelineVideoTake[] | undefined, incoming: PipelineVideoTake[] | undefined): PipelineVideoTake[] | undefined {
+  if (!existing?.length && !incoming?.length) return incoming;
+  const map = new Map<string, PipelineVideoTake>();
+  for (const take of [...(existing ?? []), ...(incoming ?? [])]) {
+    if (!take?.folder || !take?.filename) continue;
+    const key = `${take.folder}/${take.filename}`;
+    const prev = map.get(key);
+    if (!prev || take.createdAt >= prev.createdAt) map.set(key, take);
+  }
+  return [...map.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 12);
+}
+
+// 防止前端防抖全量保存覆盖后端异步渲染/拼接刚落盘的权威执行状态。
+function mergePipelineAuthoritativeState(existing: VideoPipelineData, incoming: VideoPipelineData): VideoPipelineData {
+  const merged = structuredClone(incoming);
+  if (existing.outputFolder && !merged.outputFolder) merged.outputFolder = existing.outputFolder;
+  if (existing.assetsFolder && !merged.assetsFolder) merged.assetsFolder = existing.assetsFolder;
+
+  if (existing.autoRun && (!merged.autoRun || existing.autoRun.updatedAt > (merged.autoRun.updatedAt ?? 0))) {
+    merged.autoRun = structuredClone(existing.autoRun);
+  }
+
+  merged.assetBatchIds = mergeUniqueIds(existing.assetBatchIds, merged.assetBatchIds, 40);
+  merged.storyboardBatchIds = mergeUniqueIds(existing.storyboardBatchIds, merged.storyboardBatchIds, 40);
+  merged.videoBatchIds = mergeUniqueIds(existing.videoBatchIds, merged.videoBatchIds, 40);
+
+  if (existing.stitchedVideos?.length) {
+    const map = new Map<string, StitchedVideoRecord>();
+    for (const item of [...existing.stitchedVideos, ...(merged.stitchedVideos ?? [])]) {
+      if (item?.id && !map.has(item.id)) map.set(item.id, item);
+    }
+    merged.stitchedVideos = [...map.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30);
+  }
+
+  const existingLookById = new Map(existing.looks.map(l => [l.id, l]));
+  for (const look of merged.looks) {
+    const prev = existingLookById.get(look.id);
+    if (!prev) continue;
+    const prevTs = prev.imageVersion ?? 0;
+    const nextTs = look.imageVersion ?? 0;
+    const prevActive = prev.status === "queued" || prev.status === "running";
+    if (prevActive || (prev.outputFile && (!look.outputFile || prevTs > nextTs))) {
+      look.outputFolder = prev.outputFolder;
+      look.outputFile = prev.outputFile;
+      look.batchId = prev.batchId;
+      look.jobId = prev.jobId;
+      look.seed = prev.seed;
+      look.imageVersion = prev.imageVersion;
+      look.status = prev.status;
+      look.error = prev.error;
+    }
+  }
+
+  const existingSceneById = new Map(existing.scenes.map(s => [s.id, s]));
+  for (const scene of merged.scenes) {
+    const prev = existingSceneById.get(scene.id);
+    if (!prev) continue;
+    const prevTs = prev.imageVersion ?? 0;
+    const nextTs = scene.imageVersion ?? 0;
+    const prevActive = prev.status === "queued" || prev.status === "running";
+    if (prevActive || (prev.outputFile && (!scene.outputFile || prevTs > nextTs))) {
+      scene.outputFolder = prev.outputFolder;
+      scene.outputFile = prev.outputFile;
+      scene.batchId = prev.batchId;
+      scene.jobId = prev.jobId;
+      scene.seed = prev.seed;
+      scene.imageVersion = prev.imageVersion;
+      scene.status = prev.status;
+      scene.error = prev.error;
+    }
+  }
+
+  const existingShotById = new Map(existing.shots.map(s => [s.id, s]));
+  for (const shot of merged.shots) {
+    const prev = existingShotById.get(shot.id);
+    if (!prev) continue;
+    const prevImgTs = prev.imageVersion ?? 0;
+    const nextImgTs = shot.imageVersion ?? 0;
+    const prevActive = prev.status === "queued" || prev.status === "running";
+    if (prevActive || (prev.outputFile && (!shot.outputFile || prevImgTs > nextImgTs))) {
+      shot.outputFolder = prev.outputFolder;
+      shot.outputFile = prev.outputFile;
+      shot.batchId = prev.batchId;
+      shot.jobId = prev.jobId;
+      shot.seed = prev.seed;
+      shot.imageVersion = prev.imageVersion;
+      shot.status = prev.status;
+      shot.error = prev.error;
+    }
+    const mergedTakes = mergeVideoTakes(prev.videoTakes, shot.videoTakes);
+    if (mergedTakes?.length) shot.videoTakes = mergedTakes;
+    const prevVidTs = prev.videoUpdatedAt ?? 0;
+    const nextVidTs = shot.videoUpdatedAt ?? 0;
+    // 用户在前端主动切换 Take 时，传入的 videoOutputFile 位于历史 takes 中且显式变更，此时尊重用户选择。
+    const pickedExistingTake = Boolean(
+      shot.videoOutputFile
+      && shot.videoOutputFile !== prev.videoOutputFile
+      && mergedTakes?.some(t => t.filename === shot.videoOutputFile),
+    );
+    if (!pickedExistingTake && prev.videoOutputFile && (!shot.videoOutputFile || prevVidTs > nextVidTs)) {
+      shot.videoBatchId = prev.videoBatchId;
+      shot.videoJobId = prev.videoJobId;
+      shot.videoOutputFolder = prev.videoOutputFolder;
+      shot.videoOutputFile = prev.videoOutputFile;
+      shot.videoUpdatedAt = prev.videoUpdatedAt;
+    }
+  }
+
+  if (existing.videoGroups?.length && merged.videoGroups?.length) {
+    const existingGroupById = new Map(existing.videoGroups.map(g => [g.id, g]));
+    for (const group of merged.videoGroups) {
+      const prev = existingGroupById.get(group.id);
+      if (!prev) continue;
+      const mergedTakes = mergeVideoTakes(prev.videoTakes, group.videoTakes);
+      if (mergedTakes?.length) group.videoTakes = mergedTakes;
+      const prevVidTs = prev.videoUpdatedAt ?? 0;
+      const nextVidTs = group.videoUpdatedAt ?? 0;
+      const pickedExistingTake = Boolean(
+        group.videoOutputFile
+        && group.videoOutputFile !== prev.videoOutputFile
+        && mergedTakes?.some(t => t.filename === group.videoOutputFile),
+      );
+      if (!pickedExistingTake && prev.videoOutputFile && (!group.videoOutputFile || prevVidTs > nextVidTs)) {
+        group.videoBatchId = prev.videoBatchId;
+        group.videoJobId = prev.videoJobId;
+        group.videoOutputFolder = prev.videoOutputFolder;
+        group.videoOutputFile = prev.videoOutputFile;
+        group.videoUpdatedAt = prev.videoUpdatedAt;
+      }
+    }
+  }
+
+  return merged;
+}
+
 export async function savePipeline(payload: {
   id: string;
   title?: string;
@@ -1177,11 +1528,12 @@ export async function savePipeline(payload: {
   const existing = runtime.db.getPipeline(payload.id);
   if (!existing) throw new ConflictError("未找到对应的视频流水线项目");
   const nextTitle = payload.title !== undefined ? (payload.title.trim() || existing.title) : existing.title;
+  const mergedData = mergePipelineAuthoritativeState(existing.data, payload.data as unknown as VideoPipelineData);
   let saved = runtime.db.savePipeline({
     id: existing.id,
     workspaceRoot: existing.workspaceRoot,
     title: nextTitle,
-    data: payload.data as unknown as VideoPipelineData,
+    data: mergedData,
   });
   if (runtime.pipelineEngine.syncPipelineAssetsToStory(saved)) {
     saved = runtime.db.savePipeline({
@@ -1210,17 +1562,17 @@ export async function uploadPipelineAsset(payload: {
   pipelineId: string;
   filename: string;
   contentBase64: string;
-}): Promise<{ assetId: string; filename: string }> {
+}): Promise<{ assetId: string; filename: string; kind: "image" | "audio" }> {
   const runtime = await getRuntime();
   const pipeline = runtime.db.getPipeline(payload.pipelineId);
   if (!pipeline) throw new ConflictError("未找到对应的视频流水线项目");
-  const parsed = parseImagePayload(payload.filename, payload.contentBase64);
+  const parsed = parsePipelineAssetPayload(payload.filename, payload.contentBase64);
   const saved = runtime.db.savePipelineAsset({
     pipelineId: pipeline.id,
     filename: parsed.filename,
     bytes: parsed.bytes,
   });
-  return { assetId: saved.id, filename: saved.filename };
+  return { assetId: saved.id, filename: saved.filename, kind: parsed.kind };
 }
 
 export async function planPipeline(
@@ -1270,9 +1622,11 @@ export async function submitPipelineShots(payload: {
 export async function generatePipelineVideoPrompts(
   payload: {
     pipelineId: string;
-    mode?: "perShot" | "merged";
+    mode?: "perShot" | "grouped" | "merged";
     shotIds?: string[];
+    groupIds?: string[];
     overwrite?: boolean;
+    replanDirecting?: boolean;
     h3SingleSystemPrompt?: string;
     h3MultiSystemPrompt?: string;
   },
@@ -1285,8 +1639,9 @@ export async function generatePipelineVideoPrompts(
 
 export async function submitPipelineVideo(payload: {
   pipelineId: string;
-  mode?: "perShot" | "merged";
+  mode?: "perShot" | "grouped" | "merged";
   shotIds?: string[];
+  groupIds?: string[];
   approvalPolicy?: ApprovalPolicy;
 }) {
   const runtime = await getRuntime();
@@ -1387,7 +1742,18 @@ export async function saveStory(payload: {
     data: payload.data as unknown as VideoStoryData,
   });
   runtime.events.emit("story:updated", { story: saved });
+  runtime.pipelineEngine.syncStoryCharactersToPipelines(saved);
   return saved;
+}
+
+export async function submitStoryCharacters(payload: {
+  storyId: string;
+  characterIds?: string[];
+  force?: boolean;
+  size?: string;
+}) {
+  const runtime = await getRuntime();
+  return runtime.pipelineEngine.submitStoryCharacters(payload.storyId, payload);
 }
 
 export async function deleteStory(id: string): Promise<{ deleted: boolean }> {
@@ -1422,7 +1788,7 @@ export async function expandStory(
     aspectRatio?: PipelineAspectRatio;
     styleLabel?: string;
     stylePrompt?: string;
-    characters?: { name: string; description?: string }[];
+    characters?: { name: string; description?: string; hasImage?: boolean }[];
     systemPrompt?: string;
   },
   signal?: AbortSignal,
@@ -1471,9 +1837,37 @@ export async function openStoryEpisode(payload: {
     if (existingPipeline) {
       let dirty = false;
       for (const storyChar of story.data.characters) {
-        if (!existingPipeline.data.characters.some(c => c.id === storyChar.id)) {
+        const existingChar = existingPipeline.data.characters.find(c => c.id === storyChar.id);
+        if (!existingChar) {
           existingPipeline.data.characters.push({ ...storyChar });
           dirty = true;
+        } else if (
+          existingChar.name !== storyChar.name
+          || existingChar.description !== storyChar.description
+          || (existingChar.portraitPrompt ?? "") !== (storyChar.portraitPrompt ?? "")
+          || (existingChar.imageVersion ?? null) !== (storyChar.imageVersion ?? null)
+          || (existingChar.status ?? "idle") !== (storyChar.status ?? "idle")
+          || JSON.stringify(existingChar.baseImage) !== JSON.stringify(storyChar.baseImage)
+        ) {
+          existingChar.name = storyChar.name;
+          existingChar.description = storyChar.description;
+          existingChar.portraitPrompt = storyChar.portraitPrompt;
+          existingChar.baseImage = storyChar.baseImage ? { ...storyChar.baseImage } : null;
+          existingChar.batchId = storyChar.batchId ?? null;
+          existingChar.jobId = storyChar.jobId ?? null;
+          existingChar.seed = storyChar.seed ?? null;
+          existingChar.status = storyChar.status ?? (storyChar.baseImage ? "ready" : "idle");
+          existingChar.error = storyChar.error ?? null;
+          existingChar.imageVersion = storyChar.imageVersion ?? null;
+          dirty = true;
+        }
+        if (storyChar.baseImage) {
+          for (const look of existingPipeline.data.looks) {
+            if (look.characterId === storyChar.id && look.useBaseDirectly && look.status !== "ready") {
+              look.status = "ready";
+              dirty = true;
+            }
+          }
         }
       }
       for (const sharedLook of story.data.sharedLooks) {
@@ -1638,6 +2032,134 @@ export async function concatStoryEpisodes(
   runtime.events.emit("resources:changed", { root: story.workspaceRoot, folder, mode: "h3" });
   runtime.events.emit("story:updated", { story: savedStory });
   return { stitched, story: savedStory };
+}
+
+export async function getLocalVideoCapabilities() {
+  return getStudioLocalModelCapabilities();
+}
+
+export async function extractVideoSubtitles(
+  payload: {
+    root?: string;
+    folder?: string;
+    filename?: string;
+    pipelineId?: string;
+    source?: "whisper" | "script";
+    language?: "auto" | "zh" | "en" | "ja" | "ko";
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime();
+  if (payload.source === "script") {
+    if (!payload.pipelineId) throw Object.assign(new Error("按脚本提取字幕需要指定流水线项目"), { status: 400 });
+    const pipeline = runtime.db.getPipeline(payload.pipelineId);
+    if (!pipeline) throw new ConflictError("未找到对应的视频流水线项目");
+    return buildDraftSrtFromPipeline(pipeline);
+  }
+  if (!payload.folder || !payload.filename) {
+    throw Object.assign(new Error("请先选择要识别字幕的视频文件"), { status: 400 });
+  }
+  const targetRoot = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, targetRoot)) {
+    throw new ConflictError("工作目录未注册，请重新扫描");
+  }
+  return extractStudioVideoSubtitles({
+    workspaceRoot: targetRoot,
+    folder: payload.folder,
+    filename: payload.filename,
+    language: payload.language ?? "zh",
+    signal,
+  });
+}
+
+export async function postProcessVideo(
+  payload: {
+    root?: string;
+    folder: string;
+    filename: string;
+    pipelineId?: string;
+    storyId?: string;
+    operation: "interpolate" | "upscale" | "burnSubtitles";
+    factor?: 2 | 4;
+    scale?: 2 | 4;
+    srtContent?: string;
+    fontSize?: number;
+    marginV?: number;
+    position?: "bottom" | "top";
+  },
+  signal?: AbortSignal,
+) {
+  const runtime = await getRuntime();
+  const targetRoot = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, targetRoot)) {
+    throw new ConflictError("工作目录未注册，请重新扫描");
+  }
+
+  let options: StudioVideoPostOperation;
+  if (payload.operation === "interpolate") {
+    options = { operation: "interpolate", factor: payload.factor === 4 ? 4 : 2 };
+  } else if (payload.operation === "upscale") {
+    options = { operation: "upscale", scale: payload.scale === 4 ? 4 : 2 };
+  } else {
+    if (!payload.srtContent?.trim()) throw Object.assign(new Error("请输入要烧录的 SRT 字幕内容"), { status: 400 });
+    options = {
+      operation: "burnSubtitles",
+      srtContent: payload.srtContent,
+      fontSize: payload.fontSize,
+      marginV: payload.marginV,
+      position: payload.position,
+    };
+  }
+
+  let lastEmitAt = 0;
+  const processed = await postProcessStudioVideo({
+    workspaceRoot: targetRoot,
+    folder: payload.folder,
+    filename: payload.filename,
+    options,
+    db: runtime.db,
+    signal,
+    onProgress: (completed, total) => {
+      const now = Date.now();
+      if (now - lastEmitAt < 350 && completed < total) return;
+      lastEmitAt = now;
+      runtime.events.emit("video:postProgress", {
+        pipelineId: payload.pipelineId ?? null,
+        storyId: payload.storyId ?? null,
+        operation: payload.operation,
+        completed,
+        total,
+      });
+    },
+  });
+
+  let pipeline: VideoPipelineRecord | null = null;
+  if (payload.pipelineId) {
+    runtime.pipelineEngine.recordStitchedVideo(payload.pipelineId, processed);
+    pipeline = runtime.db.getPipeline(payload.pipelineId);
+  }
+
+  let story: VideoStoryRecord | null = null;
+  if (payload.storyId) {
+    const existingStory = runtime.db.getStory(payload.storyId);
+    if (existingStory) {
+      existingStory.data.compiledVideos = [processed, ...existingStory.data.compiledVideos].slice(0, 30);
+      story = runtime.db.saveStory({
+        id: existingStory.id,
+        workspaceRoot: existingStory.workspaceRoot,
+        title: existingStory.title,
+        data: existingStory.data,
+      });
+      runtime.events.emit("story:updated", { story });
+    }
+  }
+
+  runtime.events.emit("resources:changed", { root: targetRoot, folder: payload.folder, mode: "h3" });
+  return {
+    processed,
+    ...(pipeline ? { pipeline } : {}),
+    ...(story ? { story } : {}),
+  };
 }
 
 export async function shutdownAvatarStudio() {
