@@ -183,6 +183,15 @@ export interface ComfyDevice {
   vramFree?: number;
 }
 
+export interface StudioWorkflowBindingInfo {
+  id: string;
+  name: string;
+  currentVersion: number;
+  baseUrl: string;
+  status: "ready" | "warning" | "error";
+  compatible: boolean;
+}
+
 export interface ComfyStatus {
   server: string;
   connected: boolean;
@@ -195,7 +204,12 @@ export interface ComfyStatus {
   lastError: string | null;
 }
 
+export type AiConfigSource = "host" | "custom";
+
 export interface AiConfig {
+  source?: AiConfigSource;
+  providerId?: string;
+  modelId?: string;
   endpoint: string;
   model: string;
   temperature: number;

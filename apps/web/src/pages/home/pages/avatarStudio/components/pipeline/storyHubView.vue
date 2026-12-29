@@ -1021,9 +1021,9 @@ function onCharDrop(e: DragEvent) {
       }
 
       .theaterPlayerBox {
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         overflow: hidden;
-        background: #07090d;
+        background: #0f0f10;
         min-height: 240px;
         display: flex;
         align-items: center;
@@ -1042,7 +1042,7 @@ function onCharDrop(e: DragEvent) {
         gap: 8px;
         padding: 10px;
         border: 1px solid var(--studioBorder);
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
         max-height: 360px;
 
@@ -1065,7 +1065,7 @@ function onCharDrop(e: DragEvent) {
             flex-direction: column;
             gap: 3px;
             padding: 7px 8px;
-            border-radius: 8px;
+            border-radius: var(--studioRadius);
             border: 1px solid var(--studioBorder);
             background: var(--studioBgSurface);
             text-align: left;
@@ -1163,7 +1163,7 @@ function onCharDrop(e: DragEvent) {
       flex-direction: column;
       gap: 7px;
       padding: 9px 11px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 
@@ -1193,7 +1193,7 @@ function onCharDrop(e: DragEvent) {
       flex-direction: column;
       gap: 6px;
       padding: 9px 11px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 
@@ -1239,7 +1239,7 @@ function onCharDrop(e: DragEvent) {
     .emptyEpisodesBox {
       padding: 18px 14px;
       border: 1px dashed var(--studioBorderStrong);
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -1257,14 +1257,14 @@ function onCharDrop(e: DragEvent) {
         gap: 10px;
         padding: 8px;
         border: 1px solid var(--studioBorder);
-        border-radius: 9px;
+        border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
 
         .charMiniThumb {
           position: relative;
           width: 58px;
           height: 68px;
-          border-radius: 7px;
+          border-radius: var(--studioRadiusSm);
           overflow: hidden;
           background: var(--studioBgImage);
           display: grid;
@@ -1287,10 +1287,10 @@ function onCharDrop(e: DragEvent) {
             left: 3px;
             top: 3px;
             padding: 0 5px;
-            border-radius: 4px;
+            border-radius: var(--studioRadiusSm);
             font-size: 10px;
             font-weight: 700;
-            background: rgba(10, 14, 18, 0.7);
+            background: rgba(18, 18, 18, 0.72);
             color: #ffffff;
           }
         }
@@ -1335,7 +1335,7 @@ function onCharDrop(e: DragEvent) {
       .sharedAssetTile {
         position: relative;
         aspect-ratio: 4 / 5;
-        border-radius: 8px;
+        border-radius: var(--studioRadius);
         overflow: hidden;
         border: 1px solid var(--studioBorder);
         background: var(--studioBgImage);
@@ -1362,12 +1362,12 @@ function onCharDrop(e: DragEvent) {
           left: 5px;
           top: 5px;
           padding: 1px 5px;
-          border-radius: 4px;
+          border-radius: var(--studioRadiusSm);
           font-size: 10px;
           color: #ffffff;
 
-          &.lookBadge { background: rgba(20, 122, 91, 0.88); }
-          &.sceneBadge { background: rgba(2, 132, 199, 0.88); }
+          &.lookBadge { background: color-mix(in srgb, var(--studioAccent) 88%, transparent); }
+          &.sceneBadge { background: color-mix(in srgb, var(--studioInfo) 88%, transparent); }
         }
 
         .tileRemoveBtn {
@@ -1377,8 +1377,8 @@ function onCharDrop(e: DragEvent) {
           width: 20px;
           height: 20px;
           border-radius: 50%;
-          border: none;
-          background: rgba(10, 14, 18, 0.65);
+          border: 0;
+          background: rgba(18, 18, 18, 0.68);
           color: #ffffff;
           display: grid;
           place-items: center;
@@ -1395,7 +1395,7 @@ function onCharDrop(e: DragEvent) {
           right: 0;
           bottom: 0;
           padding: 4px 6px;
-          background: linear-gradient(transparent, rgba(8, 12, 16, 0.86));
+          background: linear-gradient(transparent, rgba(12, 12, 12, 0.86));
           color: #ffffff;
           font-size: 11px;
 
@@ -1421,7 +1421,7 @@ function onCharDrop(e: DragEvent) {
       .episodeCard {
         padding: 12px;
         border: 1px solid var(--studioBorder);
-        border-radius: 11px;
+        border-radius: var(--studioRadiusLg);
         background: var(--studioBgElevated);
         display: flex;
         flex-direction: column;

@@ -269,88 +269,23 @@
       :open="pickerOpen"
       @close="pickerOpen = false"
       @select="handleWorkspacePicked"
+      @selectFile="setUploadedFile"
     />
 
-    <div
-      v-if="aiModalOpen"
-      class="modalBackdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="配置提示词生成器 API 与模型"
-      @click="aiModalOpen = false"
-    >
-      <form class="modalBox aiConfigModal" @click.stop @submit.prevent="handleSaveAiConfig">
-        <div class="modalHead">
-          <span>AI 接口与视觉模型配置</span>
-          <button type="button" class="studioBtn btnSm btnIcon btnGhost" aria-label="关闭" @click="aiModalOpen = false">
-            <icon-x :size="16" />
-          </button>
-        </div>
-        <div class="modalBody aiConfigBody">
-          <span class="mutedText">与「分镜创作」「提示词生成器」共享同一套 OpenAI 兼容配置，识图需选择支持图片输入的模型。</span>
-
-          <div class="fieldGroup">
-            <span class="fieldLabel">Chat Completions 接口地址</span>
-            <input v-model="aiForm.endpoint" class="studioInput mono" placeholder="https://api.openai.com/v1" />
-          </div>
-
-          <div class="fieldGroup">
-            <div class="fieldLabel">
-              <span>模型名称</span>
-              <button
-                type="button"
-                class="studioBtn btnSm btnGhost"
-                :disabled="loadingModels || !aiForm.endpoint.trim()"
-                @click="handleFetchModels"
-              >
-                <icon-refresh :size="12" :class="{ spin: loadingModels }" />
-                {{ loadingModels ? "获取中…" : "获取模型" }}
-              </button>
-            </div>
-            <input
-              v-model="aiForm.model"
-              class="studioInput mono"
-              list="imagePromptAiModels"
-              placeholder="输入或选择支持视觉的模型 ID"
-            />
-            <datalist id="imagePromptAiModels">
-              <option v-for="m in remoteModels" :key="m" :value="m" />
-            </datalist>
-          </div>
-
-          <div class="fieldGroup">
-            <div class="fieldLabel">
-              <span>API Key（留空保留已保存密钥）</span>
-              <button type="button" class="studioBtn btnSm btnGhost" @click="handleClearAiKey">清除自定义 Key</button>
-            </div>
-            <input
-              v-model="aiForm.apiKey"
-              class="studioInput mono"
-              type="password"
-              autocomplete="off"
-              placeholder="输入新密钥以覆盖保存"
-            />
-          </div>
-
-          <div class="fieldGroup">
-            <span class="fieldLabel">Temperature ({{ aiForm.temperature.toFixed(2) }})</span>
-            <input v-model.number="aiForm.temperature" type="range" min="0" max="1.5" step="0.05" class="tempRange" />
-          </div>
-        </div>
-        <div class="modalFoot">
-          <button type="button" class="studioBtn" @click="aiModalOpen = false">取消</button>
-          <button type="submit" class="studioBtn btnPrimary" :disabled="savingAi">
-            <icon-device-floppy :size="14" />
-            {{ savingAi ? "保存中…" : "保存配置" }}
-          </button>
-        </div>
-      </form>
-    </div>
+    <aiModelConfig
+      v-model:open="aiModalOpen"
+      modal
+      title="AI 文本与视觉模型配置"
+      hint="与「视频流水线」「提示词生成器」「工作台设置」共享；识图需选择支持图片输入的模型。"
+      :aiConfig="bootstrap?.aiConfig"
+      :aiKeyConfigured="bootstrap?.aiKeyConfigured"
+      @saved="handleAiConfigSaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
   IconCopy,
@@ -359,7 +294,6 @@ import {
   IconPhotoScan,
   IconPhotoSearch,
   IconPlayerStop,
-  IconRefresh,
   IconSend,
   IconSettings,
   IconSparkles,
@@ -370,8 +304,10 @@ import {
 } from "@tabler/icons-vue";
 import { writeClipboardText } from "@/lib/clipboard";
 import { fileToBase64, studioApi } from "../api";
+import aiModelConfig from "../components/aiModelConfig.vue";
 import workspaceImagePicker, { type PickedWorkspaceImage } from "../components/workspaceImagePicker.vue";
 import { formatDuration } from "../naming";
+import type { AiProfile } from "../types";
 import { useStudio } from "../useStudio";
 
 type SourceImage =
@@ -411,15 +347,6 @@ const analyzeAbort = shallowRef<AbortController>();
 let analyzeTimer: number | null = null;
 
 const aiModalOpen = ref(false);
-const savingAi = ref(false);
-const loadingModels = ref(false);
-const remoteModels = ref<string[]>([]);
-const aiForm = reactive({
-  endpoint: "",
-  model: "",
-  temperature: 0.85,
-  apiKey: "",
-});
 
 const sysRecipes = computed(() => recipes.value.filter(r => r.scope === "ai_system"));
 const savedDefaultSys = computed(() => bootstrap.value?.imageAnalyzeSystemPrompt ?? null);
@@ -729,70 +656,12 @@ function applyToCreate() {
 }
 
 function openAiConfigModal() {
-  aiForm.endpoint = bootstrap.value?.aiConfig.endpoint || "";
-  aiForm.model = bootstrap.value?.aiConfig.model || "";
-  aiForm.temperature = bootstrap.value?.aiConfig.temperature ?? 0.85;
-  aiForm.apiKey = "";
   aiModalOpen.value = true;
 }
 
-async function handleSaveAiConfig() {
-  savingAi.value = true;
-  try {
-    const payload: Parameters<typeof studioApi.saveAiConfig>[0] = {
-      aiConfig: {
-        endpoint: aiForm.endpoint.trim(),
-        model: aiForm.model.trim(),
-        temperature: aiForm.temperature,
-      },
-    };
-    if (aiForm.apiKey.trim()) payload.aiApiKey = aiForm.apiKey.trim();
-    const profile = await studioApi.saveAiConfig(payload);
-    applyAiProfile(profile);
-    aiForm.apiKey = "";
-    aiModalOpen.value = false;
-    pushToast({ kind: "success", text: "AI 接口与模型配置已保存" });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    savingAi.value = false;
-  }
-}
-
-async function handleClearAiKey() {
-  savingAi.value = true;
-  try {
-    const profile = await studioApi.saveAiConfig({ aiApiKey: "" });
-    applyAiProfile(profile);
-    aiForm.apiKey = "";
-    pushToast({ kind: "info", text: "已清除自定义 API Key" });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    savingAi.value = false;
-  }
-}
-
-async function handleFetchModels() {
-  if (!aiForm.endpoint.trim()) return;
-  loadingModels.value = true;
-  try {
-    const { models } = await studioApi.fetchAiModels({
-      endpoint: aiForm.endpoint.trim(),
-      aiApiKey: aiForm.apiKey.trim() || undefined,
-    });
-    remoteModels.value = models;
-    if (models.length) {
-      if (!aiForm.model.trim()) aiForm.model = models[0]!;
-      pushToast({ kind: "success", text: `已获取 ${models.length} 个可用模型` });
-    } else {
-      pushToast({ kind: "info", text: "接口未返回模型列表，可手动输入模型名称" });
-    }
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    loadingModels.value = false;
-  }
+function handleAiConfigSaved(profile: AiProfile) {
+  applyAiProfile(profile);
+  pushToast({ kind: "success", text: "AI 模型配置已保存" });
 }
 
 onMounted(() => window.addEventListener("paste", onPaste));
@@ -833,7 +702,7 @@ onBeforeUnmount(() => {
         border-radius: 50%;
         flex-shrink: 0;
 
-        &.ready { background: var(--studioAccent); }
+        &.ready { background: var(--studioSuccess); }
         &.missing { background: var(--studioWarn); }
       }
 
@@ -891,7 +760,7 @@ onBeforeUnmount(() => {
       .uploadDropZone {
         min-height: 280px;
         border: 1.5px dashed var(--studioBorderStrong);
-        border-radius: 10px;
+        border-radius: var(--studioRadiusLg);
         background: var(--studioBgElevated);
         display: flex;
         flex-direction: column;
@@ -918,14 +787,14 @@ onBeforeUnmount(() => {
         gap: 8px;
         padding: 10px;
         border: 1px solid var(--studioBorder);
-        border-radius: 10px;
+        border-radius: var(--studioRadiusLg);
         background: var(--studioBgImage);
 
         .previewImg {
           width: 100%;
           max-height: 380px;
           object-fit: contain;
-          border-radius: 6px;
+          border-radius: var(--studioRadius);
           display: block;
         }
 

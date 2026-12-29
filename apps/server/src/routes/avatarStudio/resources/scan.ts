@@ -10,11 +10,9 @@ export default router.post(
   "/",
   validateFields({
     directory: z.string().optional(),
-    browse: z.boolean().optional(),
   }),
   async (req, res) => {
-    const allowLocalBrowse = u.workspace.isLocalHostRequest(req);
-    const result = await u.avatarStudio.scanWorkspaceResources(req.body.directory, req.body.browse === true, allowLocalBrowse);
+    const result = await u.avatarStudio.scanWorkspaceResources(req.body.directory);
     res.json(success(result));
   },
 );

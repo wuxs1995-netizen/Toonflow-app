@@ -1,11 +1,6 @@
 <template>
   <header class="studioTopbar">
-    <div class="studioBrand">
-      <div class="brandMark">
-        <icon-stack-2 :size="15" />
-      </div>
-      <span>人物工作台</span>
-    </div>
+    <h2 class="studioTitle">制片工坊</h2>
 
     <div class="workspaceBar">
       <div class="workspaceSelectWrap">
@@ -18,11 +13,44 @@
           @keydown.enter.prevent="handleEnter"
         />
       </div>
+      <el-dropdown
+        v-if="workspaces.length > 0"
+        trigger="click"
+        placement="bottom-start"
+        :showArrow="false"
+        @command="handleSelectRecent"
+      >
+        <button
+          type="button"
+          class="studioBtn btnSm"
+          :disabled="scanning"
+          title="切换最近打开的工作区"
+        >
+          <icon-history :size="14" />
+          最近
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu class="recentWorkspaceMenu">
+            <el-dropdown-item
+              v-for="ws in workspaces.slice(0, 8)"
+              :key="ws.rootPath"
+              :command="ws.rootPath"
+              :class="{ currentWorkspace: ws.rootPath === currentRoot }"
+            >
+              <span class="recentWorkspaceRow" :title="ws.rootPath">
+                <icon-folder :size="14" aria-hidden="true" />
+                <span class="recentWorkspaceName">{{ ws.name }}</span>
+                <icon-check v-if="ws.rootPath === currentRoot" class="currentMark" :size="14" aria-hidden="true" />
+              </span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <button
         type="button"
         class="studioBtn btnSm"
-        :disabled="scanning"
-        title="通过系统窗口选择文件夹"
+        :disabled="scanning || !!directoryPicker?.selecting"
+        title="选择工作目录"
         @click="handleBrowse"
       >
         <icon-folder-open :size="14" />
@@ -44,7 +72,7 @@
         class="studioBtn btnSm btnGhost"
         :disabled="scanning"
         title="返回默认数据目录"
-        @click="loadWorkspace(bootstrap.dataDir, false)"
+        @click="loadWorkspace(bootstrap.dataDir)"
       >
         <icon-home :size="14" />
       </button>
@@ -71,19 +99,20 @@
         <span class="num">{{ comfyLabel }}</span>
       </button>
     </div>
+    <workspacePicker ref="directoryPicker" hideTrigger />
   </header>
 </template>
 
 <script setup lang="ts">
-import axios from "axios";
 import { computed, ref, watch } from "vue";
-import { IconEye, IconFolderOpen, IconHome, IconRefresh, IconStack2 } from "@tabler/icons-vue";
-import { actualPlatform } from "@/lib/platform";
+import { IconCheck, IconEye, IconFolder, IconFolderOpen, IconHistory, IconHome, IconRefresh } from "@tabler/icons-vue";
+import workspacePicker from "@/pages/home/workspacePicker.vue";
 import { useStudio } from "../useStudio";
 
 const {
   bootstrap,
   currentRoot,
+  workspaces,
   scanning,
   loadWorkspace,
   refreshWorkspace,
@@ -94,6 +123,7 @@ const {
   setTab,
 } = useStudio();
 
+const directoryPicker = ref<InstanceType<typeof workspacePicker>>();
 const pathInput = ref(currentRoot.value);
 
 watch(currentRoot, value => {
@@ -129,28 +159,57 @@ const comfyLabel = computed(() => {
 
 function handleEnter(event: KeyboardEvent) {
   if (event.isComposing) return;
-  void loadWorkspace(pathInput.value, false);
+  void loadWorkspace(pathInput.value);
 }
 
 function handleLoadOrRefresh() {
-  if (isDirtyPath.value) void loadWorkspace(pathInput.value, false);
+  if (isDirtyPath.value) void loadWorkspace(pathInput.value);
   else void refreshWorkspace();
 }
 
+function handleSelectRecent(rootPath: string) {
+  if (!rootPath || scanning.value) return;
+  void loadWorkspace(rootPath);
+}
+
 async function handleBrowse() {
-  if (actualPlatform.isLocalDesktop) {
-    try {
-      const { data } = await axios.post<{ data: { directory: string | null } }>(
-        "/api/desktop/selectDirectory",
-        null,
-        { headers: { "x-toonflow-desktop": "1" } },
-      );
-      if (data.data.directory) await loadWorkspace(data.data.directory, false);
-      return;
-    } catch {
-      // 桌面弹窗不可用时回退到后端文件夹选择器
-    }
-  }
-  await loadWorkspace(pathInput.value, true);
+  const picked = await directoryPicker.value?.chooseDirectory();
+  if (picked) await loadWorkspace(picked);
 }
 </script>
+
+<style lang="scss">
+.recentWorkspaceMenu {
+  max-width: 320px;
+
+  .el-dropdown-menu__item.currentWorkspace {
+    color: var(--el-color-primary);
+    font-weight: 500;
+  }
+
+  .recentWorkspaceRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 160px;
+
+    > svg {
+      flex-shrink: 0;
+    }
+
+    .recentWorkspaceName {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .currentMark {
+      margin-inline-start: auto;
+      color: var(--el-color-primary);
+    }
+  }
+}
+</style>

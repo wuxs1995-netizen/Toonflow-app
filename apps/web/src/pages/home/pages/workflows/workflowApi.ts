@@ -3,7 +3,14 @@ import http from "@/lib/http";
 export type ComfyWorkflowHealthStatus = "ready" | "warning" | "error";
 export type ComfyWorkflowRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type ComfyWorkflowRunType = "test" | "campaign" | "tool";
-export type ComfyWorkflowBindingPurpose = "mainImage" | "imageEdit" | "wardrobe" | "faceSwap";
+export type ComfyWorkflowBindingPurpose =
+  | "mainImage"
+  | "imageEdit"
+  | "wardrobe"
+  | "faceSwap"
+  | "studioQwen"
+  | "studioKrea"
+  | "studioH3";
 
 export interface ComfyWorkflowNodeCandidate {
   nodeId: string;
@@ -268,6 +275,9 @@ export const bindingLabels: Record<ComfyWorkflowBindingPurpose, string> = {
   imageEdit: "图像编辑",
   wardrobe: "人物换装",
   faceSwap: "人物换脸",
+  studioQwen: "制片工坊 · Qwen 精修",
+  studioKrea: "制片工坊 · Krea2 文生图",
+  studioH3: "制片工坊 · H3 图生视频",
 };
 
 export const workflowApi = {

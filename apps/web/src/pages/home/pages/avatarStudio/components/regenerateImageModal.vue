@@ -543,13 +543,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown));
       gap: 12px;
       padding: 8px 10px;
       border: 1px solid var(--studioBorder);
-      border-radius: 8px;
+      border-radius: var(--studioRadius);
       background: var(--studioBgElevated);
 
       .previewThumb {
         width: 72px;
         height: 72px;
-        border-radius: 7px;
+        border-radius: var(--studioRadiusSm);
         object-fit: cover;
         background: var(--studioBgImage);
         flex-shrink: 0;

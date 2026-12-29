@@ -2,7 +2,14 @@ export type ComfyWorkflowFormat = "api" | "ui" | "empty" | "invalid";
 export type ComfyWorkflowHealthStatus = "ready" | "warning" | "error";
 export type ComfyWorkflowRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type ComfyWorkflowRunType = "test" | "campaign" | "tool";
-export type ComfyWorkflowBindingPurpose = "mainImage" | "imageEdit" | "wardrobe" | "faceSwap";
+export type ComfyWorkflowBindingPurpose =
+  | "mainImage"
+  | "imageEdit"
+  | "wardrobe"
+  | "faceSwap"
+  | "studioQwen"
+  | "studioKrea"
+  | "studioH3";
 
 export interface ComfyWorkflowNodeCandidate {
   nodeId: string;

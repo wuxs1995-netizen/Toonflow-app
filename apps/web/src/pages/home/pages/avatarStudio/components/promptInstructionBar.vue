@@ -981,7 +981,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeyDown, tru
   flex-direction: column;
   gap: 7px;
   padding: 9px 11px;
-  border-radius: 8px;
+  border-radius: var(--studioRadius);
   border: 1px solid var(--studioBorder);
   background: var(--studioBgElevated);
 
@@ -1054,7 +1054,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeyDown, tru
     gap: 10px;
     width: 100%;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--studioRadiusSm);
     border: 1px solid transparent;
     background: var(--studioBgSurface);
     text-align: left;
@@ -1133,7 +1133,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeyDown, tru
             justify-content: space-between;
             gap: 6px;
             padding: 8px 9px;
-            border-radius: 8px;
+            border-radius: var(--studioRadius);
             border: 1px solid transparent;
             background: var(--studioBgSurface);
             cursor: pointer;
@@ -1259,7 +1259,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeyDown, tru
               gap: 6px;
               height: 32px;
               padding: 0 10px;
-              border-radius: 7px;
+              border-radius: var(--studioRadius);
               border: 1px solid var(--studioBorder);
               background: var(--studioBgElevated);
               font-size: 12px;

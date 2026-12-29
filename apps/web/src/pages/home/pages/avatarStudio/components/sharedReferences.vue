@@ -219,7 +219,7 @@ async function onSlotDrop(event: DragEvent, index: number) {
 .sharedRefDropZone {
   padding: 6px;
   margin: -6px;
-  border-radius: 9px;
+  border-radius: var(--studioRadius);
   border: 1.5px dashed transparent;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 

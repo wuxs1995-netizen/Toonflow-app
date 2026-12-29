@@ -4,7 +4,15 @@ import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 
-const bindingEnum = z.enum(["mainImage", "imageEdit", "wardrobe", "faceSwap"]);
+const bindingEnum = z.enum([
+  "mainImage",
+  "imageEdit",
+  "wardrobe",
+  "faceSwap",
+  "studioQwen",
+  "studioKrea",
+  "studioH3",
+]);
 const router = Router();
 
 export default router.post(

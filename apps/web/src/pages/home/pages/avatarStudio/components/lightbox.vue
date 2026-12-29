@@ -38,6 +38,17 @@
         <button
           type="button"
           class="studioBtn btnSm"
+          :disabled="savingAsset"
+          title="保存到 Toonflow 全局素材库"
+          @click="handleSaveToAssets"
+        >
+          <icon-folder-plus :size="13" />
+          {{ savingAsset ? "保存中…" : "存入素材库" }}
+        </button>
+
+        <button
+          type="button"
+          class="studioBtn btnSm"
           :class="{ btnPrimary: showMeta }"
           title="快捷键 I：查看生成参数与溯源信息"
           @click="showMeta = !showMeta"
@@ -209,6 +220,7 @@ import {
   IconCheck,
   IconColumns2,
   IconExternalLink,
+  IconFolderPlus,
   IconInfoCircle,
   IconRotate,
   IconStar,
@@ -247,6 +259,7 @@ const loadingMeta = ref(false);
 const localRatings = ref<Record<string, number>>({});
 const curtainRef = ref<HTMLDivElement | null>(null);
 const dragging = ref(false);
+const savingAsset = ref(false);
 
 watch(lightbox, lb => {
   if (lb) {
@@ -279,6 +292,23 @@ watch([item, showMeta], () => {
     .catch(() => { if (token === metaReqToken) meta.value = null; })
     .finally(() => { if (token === metaReqToken) loadingMeta.value = false; });
 });
+
+async function handleSaveToAssets() {
+  if (!item.value || savingAsset.value) return;
+  savingAsset.value = true;
+  try {
+    const { assetPath } = await studioApi.saveToAssets({
+      root: item.value.root,
+      folder: item.value.folder,
+      filename: item.value.filename,
+    });
+    pushToast({ kind: "success", text: `已保存到素材库：${assetPath}` });
+  } catch (error) {
+    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+  } finally {
+    savingAsset.value = false;
+  }
+}
 
 function step(dir: -1 | 1) {
   if (!lightbox.value || lightbox.value.items.length < 2) return;
@@ -508,9 +538,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown));
 
 .metaPromptBox {
   padding: 8px 10px;
-  border-radius: 7px;
-  background: #0c0f15;
-  border: 1px solid #232a37;
+  border-radius: var(--studioRadius);
+  background: var(--studioBgInput);
+  border: 1px solid var(--studioBorder);
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -520,11 +550,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown));
 
 .metaNegBox {
   padding: 8px 10px;
-  border-radius: 7px;
-  background: #0c0f15;
-  border: 1px solid #232a37;
+  border-radius: var(--studioRadius);
+  background: var(--studioBgInput);
+  border: 1px solid var(--studioBorder);
   font-size: 11.5px;
-  color: #94a0b4;
+  color: var(--studioTextMuted);
   max-height: 110px;
   overflow-y: auto;
 }

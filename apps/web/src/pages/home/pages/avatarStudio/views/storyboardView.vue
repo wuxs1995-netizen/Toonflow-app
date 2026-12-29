@@ -508,94 +508,28 @@
       :open="pickerOpen"
       @close="pickerOpen = false"
       @select="handleWorkspacePicked"
+      @selectFile="handleAssetFilePicked"
     />
 
-    <div
-      v-if="aiModalOpen"
-      class="modalBackdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="配置 AI 模型 API"
-      @click="aiModalOpen = false"
-    >
-      <form class="modalBox aiConfigModal" @click.stop @submit.prevent="handleSaveAiConfig">
-        <div class="modalHead">
-          <span>AI 提示词与策划模型配置</span>
-          <button type="button" class="studioBtn btnSm btnIcon btnGhost" aria-label="关闭" @click="aiModalOpen = false">
-            <icon-x :size="16" />
-          </button>
-        </div>
-        <div class="modalBody aiConfigBody">
-          <span class="mutedText">与「提示词生成器」「工作台设置」共享同一套 OpenAI 兼容接口配置。</span>
-
-          <div class="fieldGroup">
-            <span class="fieldLabel">Chat Completions 接口地址</span>
-            <input v-model="aiForm.endpoint" class="studioInput mono" placeholder="https://api.openai.com/v1" />
-          </div>
-
-          <div class="fieldGroup">
-            <div class="fieldLabel">
-              <span>模型名称</span>
-              <button
-                type="button"
-                class="studioBtn btnSm btnGhost"
-                :disabled="loadingModels || !aiForm.endpoint.trim()"
-                @click="handleFetchModels"
-              >
-                <icon-refresh :size="12" :class="{ spin: loadingModels }" />
-                {{ loadingModels ? "获取中…" : "获取模型" }}
-              </button>
-            </div>
-            <input
-              v-model="aiForm.model"
-              class="studioInput mono"
-              list="pipelineAiModels"
-              placeholder="输入或选择模型 ID"
-            />
-            <datalist id="pipelineAiModels">
-              <option v-for="m in remoteModels" :key="m" :value="m" />
-            </datalist>
-          </div>
-
-          <div class="fieldGroup">
-            <div class="fieldLabel">
-              <span>API Key（留空保留已保存密钥）</span>
-              <button type="button" class="studioBtn btnSm btnGhost" @click="handleClearAiKey">清除自定义 Key</button>
-            </div>
-            <input
-              v-model="aiForm.apiKey"
-              class="studioInput mono"
-              type="password"
-              autocomplete="off"
-              placeholder="输入新密钥以覆盖保存"
-            />
-          </div>
-
-          <div class="fieldGroup">
-            <span class="fieldLabel">Temperature ({{ aiForm.temperature.toFixed(2) }})</span>
-            <input v-model.number="aiForm.temperature" type="range" min="0" max="1.5" step="0.05" class="tempRange" />
-          </div>
-        </div>
-        <div class="modalFoot">
-          <button type="button" class="studioBtn" @click="aiModalOpen = false">取消</button>
-          <button type="submit" class="studioBtn btnPrimary" :disabled="savingAi">
-            <icon-device-floppy :size="14" />
-            {{ savingAi ? "保存中…" : "保存配置" }}
-          </button>
-        </div>
-      </form>
-    </div>
+    <aiModelConfig
+      v-model:open="aiModalOpen"
+      modal
+      title="AI 提示词与策划模型配置"
+      hint="与「提示词生成器」「工作台设置」共享；支持直接复用 Toonflow 文本模型或自定义兼容接口。"
+      :aiConfig="bootstrap?.aiConfig"
+      :aiKeyConfigured="bootstrap?.aiKeyConfigured"
+      @saved="handleAiConfigSaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
   IconArrowLeft,
   IconBolt,
   IconCheck,
-  IconDeviceFloppy,
   IconEdit,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
@@ -603,7 +537,6 @@ import {
   IconPlayerPlay,
   IconPlayerStop,
   IconPlus,
-  IconRefresh,
   IconRotate,
   IconSettings,
   IconSparkles,
@@ -612,6 +545,7 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import { studioApi } from "../api";
+import aiModelConfig from "../components/aiModelConfig.vue";
 import pipelineAssetsStep from "../components/pipeline/pipelineAssetsStep.vue";
 import {
   clonePlain,
@@ -632,6 +566,7 @@ import workspaceImagePicker, { type PickedWorkspaceImage } from "../components/w
 import { formatDuration } from "../naming";
 import { resolveStylePreset } from "../stylePresets";
 import type {
+  AiProfile,
   PipelineCharacter,
   PipelineCharacterLook,
   PipelineImageSource,
@@ -738,15 +673,6 @@ const pickerOpen = ref(false);
 let pendingImageTarget: ImageTarget | null = null;
 
 const aiModalOpen = ref(false);
-const savingAi = ref(false);
-const loadingModels = ref(false);
-const remoteModels = ref<string[]>([]);
-const aiForm = reactive({
-  endpoint: "",
-  model: "",
-  temperature: 0.85,
-  apiKey: "",
-});
 
 const dismissedAutoRunAt = ref(0);
 let dirty = false;
@@ -1732,6 +1658,13 @@ function handleWorkspacePicked(picked: PickedWorkspaceImage) {
   );
 }
 
+async function handleAssetFilePicked(file: File) {
+  const target = pendingImageTarget;
+  pendingImageTarget = null;
+  if (!target) return;
+  await uploadFilesForTarget([file], target);
+}
+
 async function uploadFilesForTarget(files: File[], target: ImageTarget) {
   if (!files.length || uploadingAsset.value) return;
   if (target.kind === "storyCharacter") {
@@ -2310,70 +2243,12 @@ async function handleStopAutoRun() {
 }
 
 function openAiConfigModal() {
-  aiForm.endpoint = bootstrap.value?.aiConfig.endpoint || "";
-  aiForm.model = bootstrap.value?.aiConfig.model || "";
-  aiForm.temperature = bootstrap.value?.aiConfig.temperature ?? 0.85;
-  aiForm.apiKey = "";
   aiModalOpen.value = true;
 }
 
-async function handleSaveAiConfig() {
-  savingAi.value = true;
-  try {
-    const payload: Parameters<typeof studioApi.saveAiConfig>[0] = {
-      aiConfig: {
-        endpoint: aiForm.endpoint.trim(),
-        model: aiForm.model.trim(),
-        temperature: aiForm.temperature,
-      },
-    };
-    if (aiForm.apiKey.trim()) payload.aiApiKey = aiForm.apiKey.trim();
-    const profile = await studioApi.saveAiConfig(payload);
-    applyAiProfile(profile);
-    aiForm.apiKey = "";
-    aiModalOpen.value = false;
-    pushToast({ kind: "success", text: "AI 模型配置已保存" });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    savingAi.value = false;
-  }
-}
-
-async function handleClearAiKey() {
-  savingAi.value = true;
-  try {
-    const profile = await studioApi.saveAiConfig({ aiApiKey: "" });
-    applyAiProfile(profile);
-    aiForm.apiKey = "";
-    pushToast({ kind: "info", text: "已清除自定义 API Key" });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    savingAi.value = false;
-  }
-}
-
-async function handleFetchModels() {
-  if (!aiForm.endpoint.trim()) return;
-  loadingModels.value = true;
-  try {
-    const { models } = await studioApi.fetchAiModels({
-      endpoint: aiForm.endpoint.trim(),
-      aiApiKey: aiForm.apiKey.trim() || undefined,
-    });
-    remoteModels.value = models;
-    if (models.length) {
-      if (!aiForm.model.trim()) aiForm.model = models[0]!;
-      pushToast({ kind: "success", text: `已获取 ${models.length} 个可用模型` });
-    } else {
-      pushToast({ kind: "info", text: "接口未返回模型列表，可手动输入模型名称" });
-    }
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
-  } finally {
-    loadingModels.value = false;
-  }
+function handleAiConfigSaved(profile: AiProfile) {
+  applyAiProfile(profile);
+  pushToast({ kind: "success", text: "AI 模型配置已保存" });
 }
 
 onBeforeUnmount(() => {
@@ -2448,7 +2323,7 @@ onBeforeUnmount(() => {
         border-radius: 50%;
         flex-shrink: 0;
 
-        &.ready { background: var(--studioAccent); }
+        &.ready { background: var(--studioSuccess); }
         &.missing { background: var(--studioWarn); }
       }
 
@@ -2477,7 +2352,7 @@ onBeforeUnmount(() => {
       align-items: center;
       gap: 10px;
       padding: 8px 11px;
-      border-radius: 10px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
       cursor: pointer;
@@ -2506,7 +2381,7 @@ onBeforeUnmount(() => {
       .stepNum {
         width: 26px;
         height: 26px;
-        border-radius: 8px;
+        border-radius: var(--studioRadiusSm);
         background: var(--studioBgHover);
         color: var(--studioTextSecondary);
         display: grid;
@@ -2565,7 +2440,7 @@ onBeforeUnmount(() => {
 
     &.info {
       background: var(--studioInfoSoft);
-      border-bottom-color: rgba(2, 132, 199, 0.25);
+      border-bottom-color: color-mix(in srgb, var(--studioInfo) 28%, transparent);
     }
 
     &.success {
@@ -2575,12 +2450,12 @@ onBeforeUnmount(() => {
 
     &.warn {
       background: var(--studioWarnSoft);
-      border-bottom-color: rgba(217, 119, 6, 0.3);
+      border-bottom-color: var(--el-color-warning-light-5);
     }
 
     &.danger {
       background: var(--studioDangerSoft);
-      border-bottom-color: rgba(220, 38, 38, 0.3);
+      border-bottom-color: var(--el-color-danger-light-5);
     }
 
     .bannerLeft {
@@ -2658,7 +2533,7 @@ onBeforeUnmount(() => {
     .emptyHero {
       max-width: 560px;
       padding: 32px 28px;
-      border-radius: 14px;
+      border-radius: var(--studioRadiusLg);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgSurface);
       display: flex;
@@ -2671,7 +2546,7 @@ onBeforeUnmount(() => {
       .heroIcon {
         width: 54px;
         height: 54px;
-        border-radius: 14px;
+        border-radius: var(--studioRadiusLg);
         background: var(--studioAccentSoft);
         color: var(--studioAccent);
         display: grid;

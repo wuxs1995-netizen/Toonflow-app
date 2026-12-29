@@ -428,7 +428,7 @@ const groupedH3Sizes = computed(() => {
   .infoCard {
     padding: 10px 12px;
     border: 1px solid var(--studioBorder);
-    border-radius: 9px;
+    border-radius: var(--studioRadius);
     background: var(--studioBgElevated);
     display: flex;
     flex-direction: column;
@@ -446,7 +446,7 @@ const groupedH3Sizes = computed(() => {
   .aiReviewCard {
     padding: 10px 11px;
     border: 1px solid var(--studioBorder);
-    border-radius: 9px;
+    border-radius: var(--studioRadius);
     background: var(--studioBgElevated);
     display: flex;
     flex-direction: column;
@@ -485,7 +485,7 @@ const groupedH3Sizes = computed(() => {
     gap: 8px;
     padding: 9px 10px;
     border: 1px solid var(--studioBorder);
-    border-radius: 8px;
+    border-radius: var(--studioRadius);
     background: var(--studioBgElevated);
     cursor: pointer;
     font-size: 12px;

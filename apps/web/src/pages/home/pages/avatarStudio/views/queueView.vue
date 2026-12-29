@@ -585,7 +585,7 @@ function openJobLightbox(batch: BatchRecord, job: BatchJob) {
 
 .videoModalBody {
   padding: 0;
-  background: #07090d;
+  background: #0f0f10;
   display: flex;
 }
 

@@ -3,6 +3,7 @@ import { constants, copyFile, link, lstat, open, readFile, unlink, type FileHand
 import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
+import { diagnoseComfyInstance } from "@/utils/comfyWorkflow";
 import { validateMp4Name, validatePngName } from "./avatarName";
 import { imageMime } from "./resources";
 import type { BatchReference, ComfyDevice, ComfyStatus, WorkflowParams } from "./types";
@@ -241,6 +242,7 @@ export function createComfyClient({
   onStatus,
   onProgress,
   onLatentPreview,
+  beforeBuildWorkflow,
 }: {
   server: string;
   fetchImpl?: typeof fetch;
@@ -248,6 +250,7 @@ export function createComfyClient({
   onStatus?: (status: ComfyStatus) => void;
   onProgress?: (progress: { promptId: string | null; node: string | null; step: number; maxSteps: number }) => void;
   onLatentPreview?: (preview: { promptId: string | null; dataUrl: string }) => void;
+  beforeBuildWorkflow?: () => Promise<void>;
 }) {
   let base = server.replace(/\/+$/, "");
   const clientId = randomUUID();
@@ -348,6 +351,32 @@ export function createComfyClient({
   }
 
   async function testConnection() {
+    if (fetchImpl === fetch) {
+      const result = await diagnoseComfyInstance(base);
+      if (!result.online) {
+        return {
+          ok: false as const,
+          server: base,
+          error: result.error || "无法连接 ComfyUI",
+        };
+      }
+      const devices: ComfyDevice[] = (result.system?.devices ?? []).map(d => ({
+        name: d.name,
+        type: d.type,
+        vramTotal: d.vramTotalMb ? d.vramTotalMb * 1024 * 1024 : undefined,
+        vramFree: d.vramFreeMb ? d.vramFreeMb * 1024 * 1024 : undefined,
+      }));
+      live.devices = devices;
+      live.queueRemaining = result.queueRunning + result.queuePending;
+      live.lastError = null;
+      return {
+        ok: true as const,
+        server: base,
+        queueRunning: result.queueRunning,
+        queuePending: result.queuePending,
+        devices,
+      };
+    }
     try {
       const [queueRes, statsRes] = await Promise.all([
         request("/queue", { timeoutMs: 5000 }),
@@ -689,6 +718,9 @@ export function createComfyClient({
     if (settings.mode !== "krea") {
       onPhase?.("uploading");
       references = await uploadReferences(dir, settings, signal, uploadCache);
+    }
+    if (beforeBuildWorkflow) {
+      await beforeBuildWorkflow().catch(() => {});
     }
     const { prompt, width, height, seed, params, saveNode: nodeId = saveNode } = buildWorkflow(settings, references);
     if (models) {

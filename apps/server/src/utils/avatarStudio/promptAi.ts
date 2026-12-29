@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { Context, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { existsSync, readFile } from "@toonflow/file";
+import { getConfiguredModel, getConfiguredProviders, listAiModels, providerSchema, streamAi } from "@/utils/ai";
 import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { defaultAiConfig } from "./config";
 import type { AiConfig } from "./types";
@@ -148,6 +150,67 @@ export async function hasLocalKey(customApiKey: string | null, endpoint: string)
   }
 }
 
+export function getDefaultHostAiModel(): { providerId: string; modelId: string; label: string } | null {
+  for (const item of getConfiguredProviders()) {
+    if (!item || typeof item !== "object") continue;
+    const provider = item as { id?: unknown; models?: unknown };
+    if (typeof provider.id !== "string" || !provider.id.trim() || !Array.isArray(provider.models)) continue;
+    const valid = providerSchema.safeParse(item);
+    if (!valid.success) continue;
+    const model = valid.data.models.find(m => m.id.trim());
+    if (model) {
+      return {
+        providerId: provider.id,
+        modelId: model.id,
+        label: model.label || model.id,
+      };
+    }
+  }
+  return null;
+}
+
+export async function isAiConfigReady(cfg: AiConfig, customApiKey: string | null): Promise<boolean> {
+  if (cfg.source === "host") {
+    if (!cfg.providerId || !cfg.modelId) return false;
+    try {
+      const models = await listAiModels();
+      if (models.some(m => m.providerId === cfg.providerId && m.modelId === cfg.modelId)) return true;
+      await getConfiguredModel(cfg.providerId, cfg.modelId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint)) return true;
+  return hasLocalKey(customApiKey, cfg.endpoint);
+}
+
+async function resolveAuthKey(
+  cfg: AiConfig,
+  apiKey: string | null | undefined,
+  readKey: typeof readLocalKey,
+  missingMessage: string,
+): Promise<string> {
+  if (cfg.source === "host") {
+    if (!cfg.providerId || !cfg.modelId) {
+      throw Object.assign(new Error("请先在设置中选择一个 Toonflow 语言模型"), { status: 400 });
+    }
+    await getConfiguredModel(cfg.providerId, cfg.modelId);
+    return "";
+  }
+  let key = "";
+  try {
+    key = await readKey(apiKey, cfg.endpoint);
+  } catch {
+    // 忽略本机 DPAPI 读取失败
+  }
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
+  if (!key && !isLocalEndpoint) {
+    throw Object.assign(new Error(missingMessage), { status: 400 });
+  }
+  return key || "";
+}
+
 export function validateSystemPrompt(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 16000) {
     throw Object.assign(new Error("系统提示词需填写 1 至 16000 个字符"), { status: 400 });
@@ -168,6 +231,13 @@ const maxAllowedTokens = 65536;
 
 export function normalizeAiConfig(raw: unknown = {}): AiConfig {
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+  const modelId = typeof input.modelId === "string" ? input.modelId.trim() : "";
+  const source: "host" | "custom" = input.source === "host"
+    ? "host"
+    : input.source === "custom"
+      ? "custom"
+      : (providerId && modelId ? "host" : "custom");
   const endpoint = typeof input.endpoint === "string" && input.endpoint.trim()
     ? input.endpoint.trim()
     : defaultAiConfig.endpoint;
@@ -176,9 +246,10 @@ export function normalizeAiConfig(raw: unknown = {}): AiConfig {
     throw Object.assign(new Error("请填写有效的 AI 接口地址（http 或 https）"), { status: 400 });
   }
   parsed.pathname = normalizeEndpointPath(parsed.pathname);
-  const model = typeof input.model === "string" && input.model.trim()
-    ? input.model.trim()
-    : defaultAiConfig.model;
+  const rawModel = typeof input.model === "string" && input.model.trim() ? input.model.trim() : "";
+  const model = source === "host"
+    ? (rawModel || modelId || defaultAiConfig.model)
+    : (rawModel || defaultAiConfig.model);
   const temperature = Number.isFinite(Number(input.temperature))
     ? Math.min(2, Math.max(0, Number(input.temperature)))
     : defaultAiConfig.temperature;
@@ -188,7 +259,16 @@ export function normalizeAiConfig(raw: unknown = {}): AiConfig {
   const batchSize = Number.isInteger(Number(input.batchSize))
     ? Math.min(25, Math.max(1, Number(input.batchSize)))
     : defaultAiConfig.batchSize;
-  return { endpoint: parsed.href, model, temperature, maxTokens, batchSize };
+  return {
+    source,
+    ...(providerId ? { providerId } : {}),
+    ...(modelId ? { modelId } : {}),
+    endpoint: parsed.href,
+    model,
+    temperature,
+    maxTokens,
+    batchSize,
+  };
 }
 
 function resolveRequestMaxTokens(cfg: AiConfig): number {
@@ -269,6 +349,138 @@ function buildTruncatedError(completion: ChatCompletionResult): Error {
   return Object.assign(new Error(msg), { status: 502 });
 }
 
+function toPiAiUserParts(content: unknown): (TextContent | ImageContent)[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) return [{ type: "text", text: String(content ?? "") }];
+  const parts: (TextContent | ImageContent)[] = [];
+  for (const item of content) {
+    if (typeof item === "string") {
+      parts.push({ type: "text", text: item });
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    const part = item as { type?: string; text?: string; image_url?: { url?: string } };
+    if (part.type === "text" && typeof part.text === "string") {
+      parts.push({ type: "text", text: part.text });
+    } else if (part.type === "image_url" && typeof part.image_url?.url === "string") {
+      const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(part.image_url.url);
+      if (match) {
+        parts.push({ type: "image", mimeType: match[1]!, data: match[2]! });
+      }
+    }
+  }
+  return parts.length ? parts : [{ type: "text", text: "" }];
+}
+
+async function requestHostChatCompletion({
+  messages,
+  cfg,
+  signal,
+  abortMessage,
+  timeoutMessage,
+  httpErrorPrefix,
+}: {
+  messages: { role: string; content: unknown }[];
+  cfg: AiConfig;
+  signal?: AbortSignal;
+  abortMessage: string;
+  timeoutMessage: string;
+  httpErrorPrefix: string;
+}): Promise<ChatCompletionResult> {
+  if (!cfg.providerId || !cfg.modelId) {
+    throw Object.assign(new Error("请先在设置中选择一个 Toonflow 语言模型"), { status: 400 });
+  }
+  const configured = await getConfiguredModel(cfg.providerId, cfg.modelId);
+  const systemParts: string[] = [];
+  const piMessages: Message[] = [];
+  const now = Date.now();
+
+  for (const item of messages) {
+    if (item.role === "system") {
+      const text = extractMessageText(item.content).trim();
+      if (text) systemParts.push(text);
+      continue;
+    }
+    if (item.role === "assistant") {
+      piMessages.push({
+        role: "assistant",
+        content: [{ type: "text", text: extractMessageText(item.content) }],
+        api: configured.provider.protocol,
+        provider: configured.publicProviderId,
+        model: configured.publicModelId,
+        usage: {
+          input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop",
+        timestamp: now,
+      });
+      continue;
+    }
+    const parts = toPiAiUserParts(item.content);
+    const prev = piMessages.at(-1);
+    // 合并相邻 user 消息以兼容严格要求角色交替的协议（如 Anthropic）。
+    if (prev && prev.role === "user") {
+      const prevParts: (TextContent | ImageContent)[] = typeof prev.content === "string"
+        ? [{ type: "text", text: prev.content }]
+        : [...prev.content];
+      prev.content = [...prevParts, ...parts];
+    } else {
+      const onlyText = parts.length === 1 && parts[0]?.type === "text";
+      piMessages.push({
+        role: "user",
+        content: onlyText ? (parts[0] as TextContent).text : parts,
+        timestamp: now,
+      });
+    }
+  }
+
+  const context: Context = {
+    ...(systemParts.length ? { systemPrompt: systemParts.join("\n\n") } : {}),
+    messages: piMessages,
+  };
+
+  const timeout = AbortSignal.timeout(120_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let result;
+  try {
+    const stream = streamAi(configured, context, combined);
+    result = await stream.result();
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException(abortMessage, "AbortError");
+    if (timeout.aborted || (error as Error)?.name === "TimeoutError") {
+      throw Object.assign(new Error(timeoutMessage), { status: 504 });
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw Object.assign(new Error(`${httpErrorPrefix}${detail ? `：${detail}` : ""}`), { status: 502 });
+  }
+
+  if (result.stopReason === "aborted") {
+    if (signal?.aborted) throw new DOMException(abortMessage, "AbortError");
+    throw Object.assign(new Error(timeoutMessage), { status: 504 });
+  }
+  if (result.stopReason === "error") {
+    const detail = result.errorMessage?.trim();
+    throw Object.assign(new Error(`${httpErrorPrefix}${detail ? `：${detail}` : ""}`), { status: 502 });
+  }
+
+  const rawText = result.content
+    .filter((part): part is TextContent => part.type === "text")
+    .map(part => part.text)
+    .join("\n");
+  const hasReasoning = result.content.some(part => part.type === "thinking")
+    || /<(?:think|thought|reasoning)>/i.test(rawText);
+
+  return {
+    rawText,
+    finishReason: result.stopReason === "length" ? "length" : result.stopReason,
+    hasReasoning,
+    requestedMaxTokens: configured.model.maxOutputTokens,
+    completionTokens: typeof result.usage?.output === "number" ? result.usage.output : null,
+    reasoningTokens: null,
+  };
+}
+
 async function requestChatCompletion({
   messages,
   key,
@@ -291,6 +503,16 @@ async function requestChatCompletion({
   httpErrorPrefix: string;
 }): Promise<ChatCompletionResult> {
   signal?.throwIfAborted();
+  if (cfg.source === "host") {
+    return requestHostChatCompletion({
+      messages,
+      cfg,
+      signal,
+      abortMessage,
+      timeoutMessage,
+      httpErrorPrefix,
+    });
+  }
   requireDirectModelAccess();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Bearer ${key}`;
@@ -870,17 +1092,7 @@ export async function draftPrompts(
     throw Object.assign(new Error("数量应为 0（自动）或 1 到 100 的整数"), { status: 400 });
   }
   const cfg = normalizeAiConfig(config);
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置语言模型或 API Key");
 
   const prompts = new Set<string>();
   const autoCount = count === 0;
@@ -1036,17 +1248,7 @@ export async function refinePrompts(
   }
   const cfg = normalizeAiConfig(config);
   const supportsNegative = mode !== "krea" && mode !== "h3";
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置语言模型或 API Key");
 
   const userLines = [
     `【当前正向提示词】\n${prompt.trim()}`,
@@ -1118,17 +1320,7 @@ export async function analyzeImagePrompt(
     throw Object.assign(new Error("补充要求不能超过 4000 个字符"), { status: 400 });
   }
   const cfg = normalizeAiConfig(config);
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置支持识图的语言模型或 API Key");
 
   const userText = requirement.trim()
     ? `请根据这张图片解析并生成提示词。\n补充要求：${requirement.trim()}`
@@ -1290,17 +1482,7 @@ export async function reviewStoryboardImage(
   } = {},
 ): Promise<StoryboardImageReviewResult> {
   const cfg = normalizeAiConfig(config);
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先在 API 配置中设置支持识图的视觉模型密钥"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先在 API 配置中设置支持识图的视觉模型密钥");
 
   const canRetry = attempt <= maxRetries;
   const headerLines = [
@@ -1647,17 +1829,7 @@ export async function planVideoPipeline(
     throw Object.assign(new Error("分镜数量需为 0（自动）或 1 至 30 的整数"), { status: 400 });
   }
   const cfg = normalizeAiConfig(config);
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置语言模型或 API Key");
 
   const charLines = characters.length
     ? characters.map((c, i) => `人物 ${i + 1}（characterIndex = ${i + 1}）：${c.name || `角色${i + 1}`}${c.description?.trim() ? ` —— ${c.description.trim()}` : ""}`)
@@ -1868,17 +2040,7 @@ export async function expandStoryPlan(
     throw Object.assign(new Error("规划集数需为 0（自动）或 1 至 20 的整数"), { status: 400 });
   }
   const cfg = normalizeAiConfig(config);
-
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置语言模型或 API Key");
 
   const lines: string[] = [
     `【目标画幅】${aspectRatio}`,
@@ -1979,16 +2141,7 @@ export async function rewriteStoryEpisode(
   } = {},
 ): Promise<ExpandedStoryEpisodeDraft> {
   const cfg = normalizeAiConfig(config);
-  let key = "";
-  try {
-    key = await readKey(apiKey, cfg.endpoint);
-  } catch {
-    // 忽略本机 DPAPI 读取失败
-  }
-  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(cfg.endpoint);
-  if (!key && !isLocalEndpoint) {
-    throw Object.assign(new Error("未检测到 AI 密钥，请先配置 API Key 或环境变量 UNLID_API_KEY"), { status: 400 });
-  }
+  const key = await resolveAuthKey(cfg, apiKey, readKey, "未检测到 AI 密钥，请先配置语言模型或 API Key");
 
   const system = [
     "你是系列短剧编剧。根据全剧大纲、前后集剧情与用户的修改意见，重写或扩写指定单集的详细剧情脚本，使其更具画面感、明确交代核心固定场景、服装穿搭细节与自然台词，便于直接进入分镜与视频流水线。",

@@ -810,7 +810,7 @@ function openSceneLightbox(scene: PipelineScene) {
     .emptyBox {
       padding: 16px;
       border: 1px dashed var(--studioBorderStrong);
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       text-align: center;
     }
 
@@ -821,7 +821,7 @@ function openSceneLightbox(scene: PipelineScene) {
 
       .assetCard {
         border: 1px solid var(--studioBorder);
-        border-radius: 11px;
+        border-radius: var(--studioRadiusLg);
         background: var(--studioBgElevated);
         padding: 12px;
         display: flex;
@@ -852,7 +852,7 @@ function openSceneLightbox(scene: PipelineScene) {
           .pairSlot {
             position: relative;
             height: 152px;
-            border-radius: 9px;
+            border-radius: var(--studioRadius);
             overflow: hidden;
             background: var(--studioBgImage);
             border: 1px solid var(--studioBorder);
@@ -875,7 +875,7 @@ function openSceneLightbox(scene: PipelineScene) {
           position: relative;
           width: 100%;
           max-height: 210px;
-          border-radius: 9px;
+          border-radius: var(--studioRadius);
           overflow: hidden;
           background: var(--studioBgImage);
           border: 1px solid var(--studioBorder);
@@ -921,14 +921,14 @@ function openSceneLightbox(scene: PipelineScene) {
           left: 6px;
           top: 6px;
           padding: 1px 6px;
-          border-radius: 5px;
+          border-radius: var(--studioRadiusSm);
           font-size: 10.5px;
-          background: rgba(12, 16, 22, 0.68);
+          background: rgba(18, 18, 18, 0.7);
           color: #ffffff;
           backdrop-filter: blur(4px);
 
           &.accentTag {
-            background: rgba(20, 122, 91, 0.85);
+            background: color-mix(in srgb, var(--studioAccent) 88%, transparent);
           }
         }
 
@@ -986,14 +986,14 @@ function openSceneLightbox(scene: PipelineScene) {
               gap: 6px;
               padding: 2px 6px 2px 3px;
               border: 1px solid var(--studioBorder);
-              border-radius: 7px;
+              border-radius: var(--studioRadiusSm);
               background: var(--studioBgSurface);
               max-width: 240px;
 
               img {
                 width: 22px;
                 height: 22px;
-                border-radius: 4px;
+                border-radius: max(0px, calc(var(--studioRadiusSm) - 1px));
                 object-fit: cover;
               }
 

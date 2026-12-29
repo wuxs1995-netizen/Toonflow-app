@@ -1,4 +1,4 @@
-import { computed, inject, provide, ref, shallowRef, type InjectionKey } from "vue";
+import { computed, inject, provide, ref, shallowRef, type InjectionKey, type Ref } from "vue";
 import { studioApi } from "./api";
 import type {
   AiProfile,
@@ -27,12 +27,12 @@ export interface LightboxState {
   isSelected?: (item: LightboxItem) => boolean;
 }
 
-export function createStudioContext() {
+export function createStudioContext(externalTab?: Ref<NavTab>) {
   const loading = ref(true);
   const bootError = ref<string | null>(null);
   const initialized = ref(false);
   const bootstrap = shallowRef<BootstrapData | null>(null);
-  const tab = ref<NavTab>("library");
+  const tab = externalTab ?? ref<NavTab>("library");
 
   const scan = shallowRef<ResourceScan | null>(null);
   const scanning = ref(false);
@@ -109,11 +109,11 @@ export function createStudioContext() {
     };
   }
 
-  async function loadWorkspace(directory?: string, browse = false) {
+  async function loadWorkspace(directory?: string) {
     scanning.value = true;
     scanError.value = null;
     try {
-      const result = await studioApi.scanResources(directory, browse);
+      const result = await studioApi.scanResources(directory);
       if (result) {
         scan.value = result;
         if (result.workspaces) workspaces.value = result.workspaces;
@@ -133,7 +133,7 @@ export function createStudioContext() {
 
   async function refreshWorkspace() {
     if (!currentRoot.value) return;
-    await loadWorkspace(currentRoot.value, false);
+    await loadWorkspace(currentRoot.value);
   }
 
   async function refreshInbox() {
@@ -310,7 +310,7 @@ export function createStudioContext() {
           refreshTimer = window.setTimeout(() => {
             const root = currentRoot.value;
             if (!root) return;
-            studioApi.scanResources(root, false).then(res => {
+            studioApi.scanResources(root).then(res => {
               if (res) scan.value = res;
             }).catch(() => {});
             studioApi.getInbox(root).then(d => { inbox.value = d; }).catch(() => {});
@@ -444,7 +444,7 @@ export function createStudioContext() {
       connectEvents();
       const preferred = localStorage.getItem("avatarStudio.lastRoot") || data.workspaces[0]?.rootPath || data.dataDir;
       try {
-        const initialScan = await studioApi.scanResources(preferred, false);
+        const initialScan = await studioApi.scanResources(preferred);
         if (!disposed && initialScan) {
           scan.value = initialScan;
           if (initialScan.workspaces) workspaces.value = initialScan.workspaces;
@@ -454,7 +454,7 @@ export function createStudioContext() {
         }
       } catch {
         if (!disposed) {
-          const fallbackScan = await studioApi.scanResources(data.dataDir, false);
+          const fallbackScan = await studioApi.scanResources(data.dataDir);
           if (!disposed && fallbackScan) {
             scan.value = fallbackScan;
             if (fallbackScan.workspaces) workspaces.value = fallbackScan.workspaces;

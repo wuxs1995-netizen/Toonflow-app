@@ -11,6 +11,9 @@ export default router.post(
   validateFields({
     server: z.string().optional(),
     aiConfig: z.object({
+      source: z.enum(["host", "custom"]).optional(),
+      providerId: z.string().optional(),
+      modelId: z.string().optional(),
       endpoint: z.string().optional(),
       model: z.string().optional(),
       temperature: z.number().optional(),

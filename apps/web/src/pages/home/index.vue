@@ -25,10 +25,48 @@
           <icon-git-branch :size="18" aria-hidden="true" />
           <span class="sidebarText">工作流管理</span>
         </button>
-        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'avatarStudio' }" type="button" :aria-current="activeSection === 'avatarStudio' ? 'page' : undefined" aria-label="人物工作台" title="人物工作台" @click="showSection('avatarStudio')">
-          <icon-users :size="18" aria-hidden="true" />
-          <span class="sidebarText">人物工作台</span>
-        </button>
+        <div v-if="!publicWeb" class="sidebarGroup">
+          <button
+            class="sidebarItem sidebarGroupTrigger"
+            :class="{ active: activeSection === 'avatarStudio' && !avatarStudioMenuOpen, currentGroup: activeSection === 'avatarStudio' && avatarStudioMenuOpen }"
+            type="button"
+            :aria-current="activeSection === 'avatarStudio' ? 'page' : undefined"
+            :aria-expanded="avatarStudioMenuOpen"
+            aria-controls="avatarStudioSubmenu"
+            aria-label="制片工坊"
+            title="制片工坊"
+            @click="toggleAvatarStudioMenu"
+          >
+            <icon-users :size="18" aria-hidden="true" />
+            <span class="sidebarText">制片工坊</span>
+            <span v-if="avatarStudioHasWarn && !avatarStudioMenuOpen" class="sidebarWarnDot" aria-hidden="true" />
+            <icon-chevron-down class="submenuArrow" :class="{ expanded: avatarStudioMenuOpen }" :size="15" aria-hidden="true" />
+          </button>
+          <div v-show="avatarStudioMenuOpen" id="avatarStudioSubmenu" class="sidebarSubmenu" role="group" aria-label="制片工坊菜单">
+            <button
+              v-for="item in avatarStudioNavItems"
+              :key="item.id"
+              class="sidebarSubItem"
+              :class="{ active: activeSection === 'avatarStudio' && avatarStudioTab === item.id }"
+              type="button"
+              :aria-current="activeSection === 'avatarStudio' && avatarStudioTab === item.id ? 'page' : undefined"
+              :aria-label="item.label"
+              :title="item.label"
+              @click="openAvatarStudioTab(item.id)"
+            >
+              <component :is="item.icon" :size="16" aria-hidden="true" />
+              <span class="sidebarText">{{ item.label }}</span>
+              <span
+                v-if="avatarStudioBadges[item.id]?.count"
+                class="sidebarBadge"
+                :class="{ warn: avatarStudioBadges[item.id]?.warn }"
+              >
+                {{ avatarStudioBadges[item.id]?.count }}
+              </span>
+              <span v-if="avatarStudioBadges[item.id]?.warn" class="sidebarSubWarnDot" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
         <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'promptGenerator' }" type="button" :aria-current="activeSection === 'promptGenerator' ? 'page' : undefined" aria-label="提示词生成器" title="提示词生成器" @click="showSection('promptGenerator')">
           <icon-wand :size="18" aria-hidden="true" />
           <span class="sidebarText">提示词生成器</span>
@@ -64,7 +102,7 @@
     <!-- 素材库自带内部滚动，需要确定高度，所以与滚动区占同一格，而不放进滚动区。 -->
     <assetsPage v-if="currentUser?.role !== 'user'" v-show="activeSection === 'assets'" :active="activeSection === 'assets'" />
     <workflowsPage v-if="!publicWeb" v-show="activeSection === 'workflows'" :active="activeSection === 'workflows'" />
-    <avatarStudioPage v-if="!publicWeb && avatarStudioVisited" v-show="activeSection === 'avatarStudio'" :active="activeSection === 'avatarStudio' || !!promptTarget" />
+    <avatarStudioPage v-if="!publicWeb && avatarStudioVisited" v-show="activeSection === 'avatarStudio'" v-model:tab="avatarStudioTab" :active="activeSection === 'avatarStudio' || !!promptTarget" @updateBadges="avatarStudioBadges = $event" />
     <promptGeneratorPage v-if="!publicWeb" v-show="activeSection === 'promptGenerator'" :active="activeSection === 'promptGenerator'" :target="promptTarget" @back="showSection('avatarStudio')" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <mobileConnect v-if="!publicWeb" v-model="mobileConnectVisible" />
@@ -75,10 +113,10 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
-import { defineAsyncComponent, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
-import { IconHome, IconCompass, IconFolder, IconUsers } from "@tabler/icons-vue";
+import { IconChevronDown, IconHome, IconCompass, IconFolder, IconUsers } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
@@ -92,6 +130,8 @@ import homePage from "./pages/home/index.vue";
 import projectsPage from "./pages/projects/index.vue";
 import explorePage from "./pages/explore/index.vue";
 import assetsPage from "./pages/assets/index.vue";
+import { avatarStudioNavItems, type AvatarStudioNavBadge } from "./pages/avatarStudio/navItems";
+import type { NavTab as AvatarStudioTab } from "./pages/avatarStudio/types";
 import promptGeneratorPage from "./pages/promptGenerator/index.vue";
 import { openPromptGeneratorKey, type PromptTarget } from "./pages/promptGenerator/context";
 import workflowsPage from "./pages/workflows/index.vue";
@@ -100,6 +140,7 @@ import trumanMapPage from "./pages/trumanMap/index.vue";
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
+provide("openHomeSection", (section: string) => showSection(section));
 const mobileConnectVisible = ref(false);
 const sidebarCollapsed = ref(false);
 const pageScroll = ref<ScrollbarInstance>();
@@ -114,6 +155,10 @@ const mobileConnect = defineAsyncComponent(() => import("@/components/mobileConn
 const pluginMarket = defineAsyncComponent(() => import("@/components/settings/panels/pluginMarket/index.vue"));
 const avatarStudioPage = defineAsyncComponent(() => import("./pages/avatarStudio/index.vue"));
 const avatarStudioVisited = ref(false);
+const avatarStudioMenuOpen = ref(false);
+const avatarStudioTab = ref<AvatarStudioTab>("library");
+const avatarStudioBadges = ref<Partial<Record<AvatarStudioTab, AvatarStudioNavBadge>>>({});
+const avatarStudioHasWarn = computed(() => Object.values(avatarStudioBadges.value).some(item => item?.warn));
 const promptTarget = shallowRef<PromptTarget>();
 provide(openPromptGeneratorKey, target => {
   promptTarget.value = target;
@@ -144,10 +189,28 @@ watch(() => currentUser.value?.role, role => {
 });
 
 function showSection(section: string) {
-  if (section === "avatarStudio") avatarStudioVisited.value = true;
+  if (section === "avatarStudio") {
+    avatarStudioVisited.value = true;
+    avatarStudioMenuOpen.value = true;
+  }
   if (section !== "promptGenerator") promptTarget.value = undefined;
   activeSection.value = section;
   pageScroll.value?.setScrollTop(0);
+}
+
+function toggleAvatarStudioMenu() {
+  if (activeSection.value !== "avatarStudio") {
+    showSection("avatarStudio");
+    return;
+  }
+  avatarStudioMenuOpen.value = !avatarStudioMenuOpen.value;
+}
+
+function openAvatarStudioTab(tab: AvatarStudioTab) {
+  avatarStudioTab.value = tab;
+  if (activeSection.value !== "avatarStudio") {
+    showSection("avatarStudio");
+  }
 }
 
 async function enterWorkspace() {
@@ -267,10 +330,33 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
       }
 
       .sidebarItem {
+        position: relative;
         gap: 0;
         padding-inline: 14px;
 
         .sidebarText { max-width: 0; opacity: 0; }
+        .submenuArrow { display: none; }
+        .sidebarWarnDot {
+          position: absolute;
+          top: 8px;
+          inset-inline-end: 10px;
+          margin: 0;
+        }
+      }
+
+      .sidebarSubmenu {
+        margin-inline-start: 0;
+        padding-inline-start: 0;
+        border-inline-start: 0;
+
+        .sidebarSubItem {
+          gap: 0;
+          padding-inline: 15px;
+
+          .sidebarText,
+          .sidebarBadge { display: none; }
+          .sidebarSubWarnDot { display: block; }
+        }
       }
     }
   }
@@ -386,6 +472,111 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
       &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
       &:disabled { cursor: wait; opacity: 0.6; }
       &.active { background: var(--el-fill-color-darker); color: var(--el-text-color-primary); font-weight: 500; }
+      &.currentGroup { color: var(--el-text-color-primary); font-weight: 500; }
+
+      .submenuArrow {
+        margin-inline-start: auto;
+        color: var(--el-text-color-secondary);
+        transform: rotate(-90deg);
+        transition: transform var(--sidebarFade) ease, opacity var(--sidebarFade) ease;
+
+        &.expanded { transform: rotate(0deg); }
+      }
+
+      .sidebarWarnDot {
+        flex-shrink: 0;
+        width: 7px;
+        height: 7px;
+        margin-inline-start: auto;
+        border-radius: 50%;
+        background: var(--el-color-warning);
+
+        & + .submenuArrow { margin-inline-start: 4px; }
+      }
+    }
+
+    .sidebarGroup {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .sidebarSubmenu {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin: 2px 0 4px 20px;
+      padding-inline-start: 10px;
+      border-inline-start: 1px solid var(--el-border-color-lighter);
+
+      .sidebarSubItem {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex-shrink: 0;
+        min-height: 34px;
+        width: 100%;
+        gap: 8px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: var(--ui-radius);
+        background: transparent;
+        color: var(--el-text-color-regular);
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.4;
+        text-align: start;
+        cursor: pointer;
+        transition: gap var(--sidebarMotion) ease, padding var(--sidebarMotion) ease, background-color var(--sidebarFade) ease, color var(--sidebarFade) ease;
+
+        > svg { flex-shrink: 0; }
+        .sidebarText {
+          min-width: 0;
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+        }
+
+        .sidebarBadge {
+          margin-inline-start: auto;
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: var(--el-fill-color);
+          color: var(--el-text-color-secondary);
+          font-size: 11px;
+          font-weight: 500;
+          font-variant-numeric: tabular-nums;
+
+          &.warn {
+            background: var(--el-color-warning);
+            color: #ffffff;
+          }
+        }
+
+        .sidebarSubWarnDot {
+          display: none;
+          position: absolute;
+          top: 6px;
+          inset-inline-end: 10px;
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: var(--el-color-warning);
+        }
+
+        &:hover { background: var(--el-fill-color); color: var(--el-text-color-primary); }
+        &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+        &.active {
+          background: var(--el-fill-color-darker);
+          color: var(--el-text-color-primary);
+          font-weight: 500;
+
+          .sidebarBadge:not(.warn) {
+            background: var(--el-bg-color-overlay);
+            color: var(--el-text-color-primary);
+          }
+        }
+      }
     }
 
     .sidebarNav, .sidebarFooter { display: flex; flex-direction: column; gap: 4px; }
@@ -455,10 +646,33 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
       }
 
       .sidebarItem {
+        position: relative;
         gap: 0;
         padding-inline: 14px;
 
         .sidebarText { max-width: 0; opacity: 0; }
+        .submenuArrow { display: none; }
+        .sidebarWarnDot {
+          position: absolute;
+          top: 8px;
+          inset-inline-end: 10px;
+          margin: 0;
+        }
+      }
+
+      .sidebarSubmenu {
+        margin-inline-start: 0;
+        padding-inline-start: 0;
+        border-inline-start: 0;
+
+        .sidebarSubItem {
+          gap: 0;
+          padding-inline: 15px;
+
+          .sidebarText,
+          .sidebarBadge { display: none; }
+          .sidebarSubWarnDot { display: block; }
+        }
       }
     }
   }

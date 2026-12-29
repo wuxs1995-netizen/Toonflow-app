@@ -14,10 +14,12 @@ import type {
   Recipe,
   ResourceScan,
   StitchedVideoRecord,
+  StudioWorkflowBindingInfo,
   VideoPipelineData,
   VideoPipelineRecord,
   VideoStoryData,
   VideoStoryRecord,
+  WorkflowKind,
   WorkspaceEntry,
 } from "./types";
 
@@ -74,12 +76,12 @@ export function mediaStoryAssetUrl(storyId: string, assetId: string): string {
 export const studioApi = {
   bootstrap: () => http<BootstrapData>({ method: "GET", url: "/api/avatarStudio/bootstrap" }),
 
-  scanResources: (directory?: string, browse = false) =>
+  scanResources: (directory?: string) =>
     http<ResourceScan | null>({
       method: "POST",
       url: "/api/avatarStudio/resources/scan",
-      data: { directory, browse },
-      timeout: browse ? 300_000 : 60_000,
+      data: { directory },
+      timeout: 60_000,
     }),
 
   fileOp: (payload: {
@@ -94,6 +96,9 @@ export const studioApi = {
 
   getMeta: (root: string, folder: string, name: string) =>
     http<ImageMetadata>({ method: "GET", url: "/api/avatarStudio/resources/meta", params: { root, folder, name } }),
+
+  saveToAssets: (payload: { root?: string; folder: string; filename: string; targetFolder?: string }) =>
+    http<{ assetPath: string }>({ method: "POST", url: "/api/avatarStudio/resources/saveToAssets", data: payload }),
 
   getInbox: (root: string) =>
     http<InboxData>({ method: "GET", url: "/api/avatarStudio/inbox/list", params: { root } }),
@@ -502,6 +507,14 @@ export const studioApi = {
     }),
 
   checkH3Models: () => http<{ missing: string[] }>({ method: "GET", url: "/api/avatarStudio/comfy/h3Models" }),
+
+  syncComfyWorkflows: () =>
+    http<{
+      created: string[];
+      existing: string[];
+      workflowBindings: Record<WorkflowKind, StudioWorkflowBindingInfo | null>;
+      comfyServerPresets: string[];
+    }>({ method: "POST", url: "/api/avatarStudio/comfy/syncWorkflows" }),
 
   testComfy: () =>
     http<{

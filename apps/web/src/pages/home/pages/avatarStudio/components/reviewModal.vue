@@ -527,7 +527,7 @@ async function handleCancel() {
 
 .previewStage {
   position: relative;
-  background: #07090d;
+  background: #0f0f10;
   min-height: 0;
   overflow: hidden;
   display: flex;
@@ -582,7 +582,7 @@ async function handleCancel() {
     flex-direction: column;
     gap: 8px;
     padding: 10px;
-    border-radius: 8px;
+    border-radius: var(--studioRadius);
     border: 1px solid var(--studioBorder);
     background: var(--studioBgElevated);
 

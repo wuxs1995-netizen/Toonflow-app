@@ -28,6 +28,24 @@
           </div>
         </el-form-item>
 
+        <el-form-item label="业务绑定用途（绑定到「制片工坊」后将自动覆盖对应内置模板）">
+          <el-select
+            :modelValue="draft.bindings"
+            multiple
+            clearable
+            placeholder="可选：绑定至具体业务环节"
+            style="width: 100%"
+            @update:modelValue="updateField('bindings', $event)"
+          >
+            <el-option
+              v-for="(label, key) in bindingLabels"
+              :key="key"
+              :label="label"
+              :value="key"
+            />
+          </el-select>
+        </el-form-item>
+
         <el-form-item label="描述说明">
           <el-input :modelValue="draft.description" type="textarea" :rows="3" placeholder="记录适用模型、分辨率建议、推荐采样步数等" @update:modelValue="updateField('description', $event)" />
         </el-form-item>
@@ -42,7 +60,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { ComfyWorkflowBindingPurpose } from "./workflowApi";
+import { bindingLabels, type ComfyWorkflowBindingPurpose } from "./workflowApi";
 
 export interface WorkflowDraft {
   name: string;

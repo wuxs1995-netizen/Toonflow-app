@@ -1,14 +1,78 @@
 import { randomInt } from "node:crypto";
+import type { ComfyWorkflowBindingPurpose } from "@/utils/comfyWorkflow";
 import qwenRaw from "./workflows/avatarWorkflow.json";
 import kreaRaw from "./workflows/kreaWorkflow.json";
 import h3Raw from "./workflows/h3Workflow.json";
 import type { WorkflowKind, WorkflowParams, WorkflowSchema } from "./types";
 
-type WorkflowGraph = Record<string, { class_type: string; inputs: Record<string, any> }>;
+export type WorkflowGraph = Record<string, { class_type: string; inputs: Record<string, any> }>;
 
 const qwen = qwenRaw as WorkflowGraph;
 const krea = kreaRaw as WorkflowGraph;
 const h3 = h3Raw as WorkflowGraph;
+
+export const studioWorkflowBindingMap: Record<WorkflowKind, ComfyWorkflowBindingPurpose> = {
+  qwen: "studioQwen",
+  krea: "studioKrea",
+  h3: "studioH3",
+};
+
+const requiredNodeIds: Record<WorkflowKind, string[]> = {
+  qwen: ["64", "74", "95", "96", "56", "62"],
+  krea: ["127:115", "127:116", "109:100", "4", "21", "11", "56"],
+  h3: ["416", "5", "33", "125:17", "22:7", "125:14", "171:4", "171:2"],
+};
+
+let boundWorkflowOverrides: Partial<Record<WorkflowKind, WorkflowGraph>> = {};
+
+export function isCompatibleStudioGraph(mode: WorkflowKind, graph: unknown): graph is WorkflowGraph {
+  if (!graph || typeof graph !== "object" || Array.isArray(graph)) return false;
+  const record = graph as Record<string, { inputs?: unknown }>;
+  return requiredNodeIds[mode].every(id => {
+    const node = record[id];
+    return Boolean(node && typeof node === "object" && node.inputs && typeof node.inputs === "object");
+  });
+}
+
+export function setBoundWorkflowOverrides(next: Partial<Record<WorkflowKind, WorkflowGraph>>) {
+  boundWorkflowOverrides = { ...next };
+}
+
+export function getBuiltinWorkflowDefs(): {
+  kind: WorkflowKind;
+  binding: ComfyWorkflowBindingPurpose;
+  name: string;
+  category: string;
+  description: string;
+  apiPromptJson: string;
+}[] {
+  return [
+    {
+      kind: "qwen",
+      binding: "studioQwen",
+      name: "制片工坊 · Qwen 2.1 图生图精修",
+      category: "图像编辑",
+      description: "制片工坊内置 Qwen 2.1 多参考图编辑与人物精修工作流，支持 1~3 张参考图与 FaceDetailer。",
+      apiPromptJson: JSON.stringify(qwen, null, 2),
+    },
+    {
+      kind: "krea",
+      binding: "studioKrea",
+      name: "制片工坊 · Krea2 Turbo 文生图",
+      category: "文生图",
+      description: "制片工坊内置 Krea2 Turbo 批量文生图工作流，支持 LoRA 与胶片颗粒调节。",
+      apiPromptJson: JSON.stringify(krea, null, 2),
+    },
+    {
+      kind: "h3",
+      binding: "studioH3",
+      name: "制片工坊 · MiniMax H3 图生视频",
+      category: "图生视频",
+      description: "制片工坊内置 MiniMax H3 (Seed Hunter v3.6) 多参考图生视频工作流，支持音画同生与首帧引导。",
+      apiPromptJson: JSON.stringify(h3, null, 2),
+    },
+  ];
+}
 
 export const saveNode = "56";
 const qwenImageNodes = ["74", "75", "65"];
@@ -154,7 +218,7 @@ function videoWorkflow(settings: BuildWorkflowSettings, seed: number, reference:
     throw Object.assign(new Error("请选择有效的视频尺寸"), { status: 400 });
   }
 
-  const prompt = structuredClone(h3);
+  const prompt = structuredClone(boundWorkflowOverrides.h3 ?? h3);
   prompt["416"]!.inputs.image = refs[0];
   for (let i = 1; i < refs.length; i++) {
     const nodeId = `h3_ref_${i}`;
@@ -202,7 +266,7 @@ function editWorkflow(settings: BuildWorkflowSettings, seed: number, reference: 
     || references.some(name => typeof name !== "string" || !name)) {
     throw Object.assign(new Error("Qwen 需要 1 至 3 张参考图"), { status: 400 });
   }
-  const prompt = structuredClone(qwen);
+  const prompt = structuredClone(boundWorkflowOverrides.qwen ?? qwen);
   prompt["64"]!.inputs.prompt = settings.prompt;
   prompt["64"]!.inputs.negative_prompt = settings.negative ?? "";
   prompt["64"]!.inputs.resolution = params.encodeResolution;
@@ -238,7 +302,7 @@ function editWorkflow(settings: BuildWorkflowSettings, seed: number, reference: 
 }
 
 function textWorkflow(settings: BuildWorkflowSettings, seed: number, params: WorkflowParams) {
-  const prompt = structuredClone(krea);
+  const prompt = structuredClone(boundWorkflowOverrides.krea ?? krea);
   prompt["127:115"]!.inputs.text = settings.prompt;
   prompt["127:116"]!.inputs.seed = seed;
   prompt["127:116"]!.inputs.steps = params.steps;

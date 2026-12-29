@@ -504,7 +504,7 @@ function onCharDrop(e: DragEvent) {
         align-items: center;
         gap: 12px;
         padding: 10px 12px;
-        border-radius: 9px;
+        border-radius: var(--studioRadius);
         border: 1px solid var(--studioBorder);
         background: var(--studioBgElevated);
         text-align: left;
@@ -522,7 +522,7 @@ function onCharDrop(e: DragEvent) {
 
         .ratioPreview {
           border: 2px solid currentColor;
-          border-radius: 4px;
+          border-radius: var(--studioRadiusSm);
           flex-shrink: 0;
           color: var(--studioTextSecondary);
 
@@ -559,7 +559,7 @@ function onCharDrop(e: DragEvent) {
     .emptyBox {
       padding: 20px 16px;
       border: 1px dashed var(--studioBorderStrong);
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -577,7 +577,7 @@ function onCharDrop(e: DragEvent) {
         gap: 10px;
         padding: 10px;
         border: 1px solid var(--studioBorder);
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
         min-width: 0;
 
@@ -585,7 +585,7 @@ function onCharDrop(e: DragEvent) {
           position: relative;
           width: 78px;
           height: 94px;
-          border-radius: 8px;
+          border-radius: var(--studioRadiusSm);
           overflow: hidden;
           background: var(--studioBgImage);
           flex-shrink: 0;
@@ -671,7 +671,7 @@ function onCharDrop(e: DragEvent) {
       flex-direction: column;
       gap: 7px;
       padding: 10px 12px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 
@@ -705,7 +705,7 @@ function onCharDrop(e: DragEvent) {
       flex-direction: column;
       gap: 6px;
       padding: 10px 12px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 

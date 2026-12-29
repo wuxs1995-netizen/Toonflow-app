@@ -867,7 +867,7 @@ async function handleSubmitKrea() {
 
       .draftPreviewItem {
         padding: 6px 9px;
-        border-radius: 6px;
+        border-radius: var(--studioRadiusSm);
         background: var(--studioBgElevated);
         font-size: 12px;
         line-height: 1.5;

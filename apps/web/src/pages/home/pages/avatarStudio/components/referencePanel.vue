@@ -471,9 +471,9 @@ function handleSubmit() {
 <style lang="scss" scoped>
 .missingWarningBox {
   padding: 9px 11px;
-  border-radius: 8px;
+  border-radius: var(--studioRadius);
   background: var(--studioDangerSoft);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  border: 1px solid var(--el-color-danger-light-5);
   display: flex;
   align-items: center;
   justify-content: space-between;

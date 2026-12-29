@@ -3,11 +3,17 @@ import type { Request, Response } from "express";
 import { createReadStream, lstat, readFile } from "@toonflow/file";
 import { extname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { createAssetDirectory, writeAssetFile } from "@/utils/assets";
+import {
+  createWorkflow,
+  getWorkflowDetail,
+  listWorkflows,
+  resolveExecutableApiPrompt,
+} from "@/utils/comfyWorkflow";
 import { createComfyClient, defaults, readPngMetadata, validPng, type ComfyClient } from "./comfy";
 import { comfyAddress, defaultAiConfig, getStudioDataDir, sizes } from "./config";
 import { openStudioDb, type StudioDb } from "./db";
 import { createEventHub, type EventHub } from "./events";
-import { pickFolder } from "./folderPicker";
 import { ConflictError, buildBatchJobs } from "./jobs";
 import { concatH3Videos, type StitchedVideoRecord } from "./videoConcat";
 import { createDefaultPipelineData, createPipelineEngine, type PipelineEngine } from "./pipelineEngine";
@@ -22,7 +28,8 @@ import {
   defaultSystemPrompt,
   draftPrompts,
   expandStoryPlan,
-  hasLocalKey,
+  getDefaultHostAiModel,
+  isAiConfigReady,
   listRemoteModels,
   normalizeAiConfig,
   planVideoPipeline,
@@ -54,12 +61,21 @@ import type {
   PipelineScene,
   Recipe,
   ScannedFolder,
+  StudioWorkflowBindingInfo,
   VideoPipelineData,
   VideoPipelineRecord,
   VideoStoryData,
   VideoStoryRecord,
+  WorkflowKind,
 } from "./types";
-import { workflowSchemas } from "./workflows";
+import {
+  getBuiltinWorkflowDefs,
+  isCompatibleStudioGraph,
+  setBoundWorkflowOverrides,
+  studioWorkflowBindingMap,
+  workflowSchemas,
+  type WorkflowGraph,
+} from "./workflows";
 import { ensureDirectory } from "./workspace";
 
 const maxReferenceBytes = 16 * 1024 * 1024;
@@ -194,11 +210,14 @@ async function createRuntime(): Promise<StudioRuntime> {
     onStatus: status => events.emit("comfy:status", status),
     onProgress: progress => events.emit("comfy:progress", progress),
     onLatentPreview: preview => events.emit("comfy:preview", preview),
+    beforeBuildWorkflow: async () => {
+      await refreshWorkflowBindings();
+    },
   });
   comfyRef = comfy;
 
   const getAiRuntime = () => ({
-    config: normalizeAiConfig(db.getMeta("ai_config", defaultAiConfig)),
+    config: resolveEffectiveAiConfig(db),
     apiKey: db.getMeta<string | null>("ai_api_key"),
   });
 
@@ -278,8 +297,27 @@ function isKnownWorkspaceRoot(runtime: StudioRuntime, candidate: string): boolea
   return false;
 }
 
+function resolveEffectiveAiConfig(db: StudioDb): AiConfig {
+  const saved = db.getMeta<Partial<AiConfig> | null>("ai_config", null);
+  if (saved) return normalizeAiConfig(saved);
+  const savedKey = db.getMeta<string | null>("ai_api_key", null);
+  if (!savedKey) {
+    const hostModel = getDefaultHostAiModel();
+    if (hostModel) {
+      return normalizeAiConfig({
+        ...defaultAiConfig,
+        source: "host",
+        providerId: hostModel.providerId,
+        modelId: hostModel.modelId,
+        model: hostModel.label,
+      });
+    }
+  }
+  return normalizeAiConfig(defaultAiConfig);
+}
+
 function getAiSettings(runtime: StudioRuntime): AiConfig {
-  return normalizeAiConfig(runtime.db.getMeta("ai_config", defaultAiConfig));
+  return resolveEffectiveAiConfig(runtime.db);
 }
 
 async function resolveMedia(runtime: StudioRuntime, root: string, folder: string, filename: string, includeMetadata = false) {
@@ -329,15 +367,96 @@ async function streamMediaFile(req: Request, res: Response, filePath: string, ty
   await pipeline(createReadStream(filePath), res).catch(() => {});
 }
 
+async function refreshWorkflowBindings(): Promise<{
+  bindings: Record<WorkflowKind, StudioWorkflowBindingInfo | null>;
+  serverPresets: string[];
+}> {
+  const bindings: Record<WorkflowKind, StudioWorkflowBindingInfo | null> = {
+    qwen: null,
+    krea: null,
+    h3: null,
+  };
+  const overrides: Partial<Record<WorkflowKind, WorkflowGraph>> = {};
+  const serverSet = new Set<string>();
+  try {
+    const { items } = await listWorkflows();
+    for (const item of items) {
+      if (item.baseUrl?.trim()) serverSet.add(item.baseUrl.trim().replace(/\/+$/, ""));
+    }
+    for (const kind of ["qwen", "krea", "h3"] as const) {
+      const purpose = studioWorkflowBindingMap[kind];
+      const matched = items.find(item => item.bindings.includes(purpose));
+      if (!matched) continue;
+      let compatible = false;
+      try {
+        const detail = await getWorkflowDetail(matched.id);
+        const graph = resolveExecutableApiPrompt(detail.workflowJson, detail.apiPromptJson);
+        if (isCompatibleStudioGraph(kind, graph)) {
+          overrides[kind] = graph;
+          compatible = true;
+        }
+      } catch {
+        compatible = false;
+      }
+      bindings[kind] = {
+        id: matched.id,
+        name: matched.name,
+        currentVersion: matched.currentVersion,
+        baseUrl: matched.baseUrl,
+        status: matched.validation.status,
+        compatible,
+      };
+    }
+  } catch {
+    // 工作流管理目录尚未初始化或读取失败时，安全回退内置模板
+  }
+  setBoundWorkflowOverrides(overrides);
+  return { bindings, serverPresets: [...serverSet] };
+}
+
+export async function syncBuiltinWorkflowsToManager() {
+  const runtime = await getRuntime();
+  const server = runtime.comfy.getStatus().server;
+  const { items } = await listWorkflows();
+  const created: string[] = [];
+  const existing: string[] = [];
+
+  for (const def of getBuiltinWorkflowDefs()) {
+    const bound = items.find(item => item.bindings.includes(def.binding));
+    if (bound) {
+      existing.push(bound.name);
+      continue;
+    }
+    const createdItem = await createWorkflow({
+      name: def.name,
+      category: def.category,
+      description: def.description,
+      baseUrl: server,
+      apiPromptJson: def.apiPromptJson,
+      bindings: [def.binding],
+      changeNote: "由制片工坊自动同步内置工作流",
+    });
+    created.push(createdItem.name);
+  }
+
+  const { bindings, serverPresets } = await refreshWorkflowBindings();
+  return { created, existing, workflowBindings: bindings, comfyServerPresets: serverPresets };
+}
+
 export async function getBootstrap() {
   const runtime = await getRuntime();
   const aiConfig = getAiSettings(runtime);
-  const aiKeyConfigured = await hasLocalKey(runtime.db.getMeta<string | null>("ai_api_key"), aiConfig.endpoint);
+  const [aiKeyConfigured, workflowState] = await Promise.all([
+    isAiConfigReady(aiConfig, runtime.db.getMeta<string | null>("ai_api_key")),
+    refreshWorkflowBindings(),
+  ]);
   return {
     version: "2.0.0",
     dataDir: runtime.canonicalDataRoot,
     server: runtime.comfy.getStatus().server,
     comfyStatus: runtime.comfy.getStatus(),
+    workflowBindings: workflowState.bindings,
+    comfyServerPresets: workflowState.serverPresets,
     defaults,
     defaultSystemPrompt,
     defaultStoryboardSystemPrompt,
@@ -361,7 +480,7 @@ export async function getBootstrap() {
 
 async function buildAiProfile(runtime: StudioRuntime): Promise<AiProfile> {
   const aiConfig = getAiSettings(runtime);
-  const aiKeyConfigured = await hasLocalKey(runtime.db.getMeta<string | null>("ai_api_key"), aiConfig.endpoint);
+  const aiKeyConfigured = await isAiConfigReady(aiConfig, runtime.db.getMeta<string | null>("ai_api_key"));
   return { aiConfig, aiKeyConfigured, defaultAiConfig };
 }
 
@@ -411,18 +530,9 @@ export async function attachEventStream(req: Request, res: Response) {
   runtime.events.emit("comfy:status", runtime.comfy.getStatus());
 }
 
-export async function scanWorkspaceResources(directory?: string, browse = false, allowLocalBrowse = false) {
+export async function scanWorkspaceResources(directory?: string) {
   const runtime = await getRuntime();
-  let targetDir = directory;
-  if (browse) {
-    if (!allowLocalBrowse) {
-      throw Object.assign(new Error("仅允许本机请求打开系统文件夹选择窗口"), { status: 403 });
-    }
-    const picked = await pickFolder(directory);
-    if (picked === null) return null;
-    targetDir = picked;
-  }
-  const scan = await scanResources(targetDir || runtime.canonicalDataRoot, { withStats: true });
+  const scan = await scanResources(directory || runtime.canonicalDataRoot, { withStats: true });
   const workspaces = runtime.db.touchWorkspace(scan.root);
   return { ...registerScan(runtime, scan), workspaces };
 }
@@ -467,6 +577,48 @@ export async function runFileOperation(payload: {
     return result;
   }
   throw Object.assign(new Error(`未知的文件操作: ${op}`), { status: 400 });
+}
+
+export async function saveResourceToAssets(payload: {
+  root?: string;
+  folder: string;
+  filename: string;
+  targetFolder?: string;
+}) {
+  const runtime = await getRuntime();
+  const target = await checkedRoot(payload.root || runtime.canonicalDataRoot);
+  if (!isKnownWorkspaceRoot(runtime, target)) throw new ConflictError("工作目录未注册，请重新扫描");
+  const { file } = await resolveMedia(runtime, target, payload.folder, payload.filename);
+  const content = await readFile(file);
+  const safeSubDir = (payload.targetFolder || (payload.folder === "." ? "默认" : payload.folder))
+    .replaceAll("\\", "/")
+    .split("/")
+    .map(part => part.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim())
+    .filter(part => part && part !== "." && part !== "..");
+  const dirParts = ["制片工坊", ...safeSubDir];
+  let currentDir = "";
+  for (const segment of dirParts) {
+    currentDir = currentDir ? `${currentDir}/${segment}` : segment;
+    try {
+      await createAssetDirectory(currentDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  const cleanName = payload.filename.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "asset.bin";
+  const ext = extname(cleanName);
+  const stem = ext ? cleanName.slice(0, -ext.length) : cleanName;
+  for (let index = 1; index < 1000; index++) {
+    const candidate = index === 1 ? `${stem}${ext}` : `${stem}_${index}${ext}`;
+    const assetPath = `${currentDir}/${candidate}`;
+    try {
+      const saved = await writeAssetFile(assetPath, content);
+      return { assetPath: saved.path };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  throw Object.assign(new Error("目标素材库目录下同名文件过多，请更换名称"), { status: 409 });
 }
 
 export async function getResourceMeta(reqRoot: string | undefined, folder: string, filename: string) {

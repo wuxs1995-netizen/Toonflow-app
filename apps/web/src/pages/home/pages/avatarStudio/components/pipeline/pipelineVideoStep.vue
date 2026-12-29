@@ -752,9 +752,9 @@ function playSingleShotVideo(shot: PipelineShot) {
       }
 
       .theaterPlayer {
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         overflow: hidden;
-        background: #07090d;
+        background: #0f0f10;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -772,7 +772,7 @@ function playSingleShotVideo(shot: PipelineShot) {
         flex-direction: column;
         gap: 8px;
         border: 1px solid var(--studioBorder);
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
         padding: 10px;
         max-height: 380px;
@@ -796,7 +796,7 @@ function playSingleShotVideo(shot: PipelineShot) {
             flex-direction: column;
             gap: 3px;
             padding: 7px 8px;
-            border-radius: 8px;
+            border-radius: var(--studioRadius);
             border: 1px solid var(--studioBorder);
             background: var(--studioBgSurface);
             text-align: left;
@@ -860,7 +860,7 @@ function playSingleShotVideo(shot: PipelineShot) {
       flex-direction: column;
       gap: 7px;
       padding: 9px 11px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 
@@ -888,7 +888,7 @@ function playSingleShotVideo(shot: PipelineShot) {
     .emptyReadyBox {
       padding: 28px 16px;
       border: 1px dashed var(--studioBorderStrong);
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -903,7 +903,7 @@ function playSingleShotVideo(shot: PipelineShot) {
       flex-wrap: wrap;
       gap: 10px;
       padding: 10px 12px;
-      border-radius: 9px;
+      border-radius: var(--studioRadius);
       border: 1px solid var(--studioBorder);
       background: var(--studioBgElevated);
 
@@ -931,7 +931,7 @@ function playSingleShotVideo(shot: PipelineShot) {
         gap: 12px;
         padding: 10px 12px;
         border: 1px solid var(--studioBorder);
-        border-radius: 10px;
+        border-radius: var(--studioRadius);
         background: var(--studioBgElevated);
 
         &.selected {
@@ -948,7 +948,7 @@ function playSingleShotVideo(shot: PipelineShot) {
             margin-top: 2px;
             width: 22px;
             height: 22px;
-            border-radius: 6px;
+            border-radius: var(--studioRadiusSm);
             border: 1.5px solid var(--studioBorderStrong);
             background: var(--studioBgSurface);
             color: transparent;
@@ -967,7 +967,7 @@ function playSingleShotVideo(shot: PipelineShot) {
             position: relative;
             width: 108px;
             height: 68px;
-            border-radius: 8px;
+            border-radius: var(--studioRadiusSm);
             overflow: hidden;
             background: var(--studioBgImage);
             border: 1px solid var(--studioBorder);
@@ -984,10 +984,10 @@ function playSingleShotVideo(shot: PipelineShot) {
               left: 4px;
               top: 4px;
               padding: 1px 5px;
-              border-radius: 4px;
+              border-radius: var(--studioRadiusSm);
               font-size: 10.5px;
               font-weight: 700;
-              background: rgba(10, 14, 18, 0.72);
+              background: rgba(18, 18, 18, 0.72);
               color: #ffffff;
             }
           }
@@ -1065,7 +1065,7 @@ function playSingleShotVideo(shot: PipelineShot) {
         position: relative;
         width: 124px;
         height: 76px;
-        border-radius: 8px;
+        border-radius: var(--studioRadius);
         overflow: hidden;
         border: 2px solid var(--studioBorder);
         flex-shrink: 0;
@@ -1093,7 +1093,7 @@ function playSingleShotVideo(shot: PipelineShot) {
           padding: 2px 6px;
           font-size: 10.5px;
           text-align: center;
-          background: rgba(10, 14, 18, 0.74);
+          background: rgba(18, 18, 18, 0.74);
           color: #ffffff;
         }
       }

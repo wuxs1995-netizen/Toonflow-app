@@ -717,7 +717,7 @@ function openShotLightbox(clickedIdx: number) {
       display: flex;
       flex-direction: column;
       border: 1px solid var(--studioBorder);
-      border-radius: 12px;
+      border-radius: var(--studioRadiusLg);
       background: var(--studioBgSurface);
       overflow: hidden;
       min-width: 0;
@@ -780,7 +780,7 @@ function openShotLightbox(clickedIdx: number) {
               position: relative;
               width: 52px;
               height: 52px;
-              border-radius: 7px;
+              border-radius: var(--studioRadiusSm);
               overflow: hidden;
               border: 1px solid var(--studioBorderStrong);
 
@@ -797,7 +797,7 @@ function openShotLightbox(clickedIdx: number) {
                 left: 0;
                 right: 0;
                 font-size: 10px;
-                background: rgba(10, 14, 18, 0.72);
+                background: rgba(18, 18, 18, 0.72);
                 color: #ffffff;
                 text-align: center;
               }
@@ -821,9 +821,9 @@ function openShotLightbox(clickedIdx: number) {
           top: 8px;
           width: 24px;
           height: 24px;
-          border-radius: 6px;
+          border-radius: var(--studioRadiusSm);
           border: 1.5px solid rgba(255, 255, 255, 0.85);
-          background: rgba(10, 14, 18, 0.55);
+          background: rgba(18, 18, 18, 0.55);
           color: transparent;
           display: grid;
           place-items: center;
@@ -841,10 +841,10 @@ function openShotLightbox(clickedIdx: number) {
           left: 38px;
           top: 8px;
           padding: 2px 8px;
-          border-radius: 6px;
+          border-radius: var(--studioRadiusSm);
           font-size: 11.5px;
           font-weight: 600;
-          background: rgba(10, 14, 18, 0.68);
+          background: rgba(18, 18, 18, 0.7);
           color: #ffffff;
           backdrop-filter: blur(4px);
         }
@@ -863,16 +863,16 @@ function openShotLightbox(clickedIdx: number) {
             gap: 4px;
             height: 26px;
             padding: 0 8px;
-            border-radius: 7px;
+            border-radius: var(--studioRadiusSm);
             border: 1px solid rgba(255, 255, 255, 0.25);
-            background: rgba(12, 16, 22, 0.72);
+            background: rgba(18, 18, 18, 0.74);
             color: #ffffff;
             font-size: 11.5px;
             cursor: pointer;
             backdrop-filter: blur(4px);
 
             &:hover:not(:disabled) {
-              background: rgba(12, 16, 22, 0.9);
+              background: rgba(18, 18, 18, 0.9);
             }
 
             &.primary {
@@ -935,7 +935,7 @@ function openShotLightbox(clickedIdx: number) {
             align-items: center;
             gap: 5px;
             padding: 2px 6px 2px 3px;
-            border-radius: 7px;
+            border-radius: var(--studioRadiusSm);
             border: 1px solid var(--studioBorder);
             background: var(--studioBgElevated);
             font-size: 11.5px;
@@ -947,7 +947,7 @@ function openShotLightbox(clickedIdx: number) {
             }
 
             &.kindScene {
-              border-color: rgba(2, 132, 199, 0.35);
+              border-color: color-mix(in srgb, var(--studioInfo) 38%, transparent);
               background: var(--studioInfoSoft);
             }
 
@@ -959,7 +959,7 @@ function openShotLightbox(clickedIdx: number) {
             .chipThumb {
               width: 20px;
               height: 20px;
-              border-radius: 4px;
+              border-radius: max(0px, calc(var(--studioRadiusSm) - 1px));
               object-fit: cover;
               flex-shrink: 0;
             }
@@ -1064,7 +1064,7 @@ function openShotLightbox(clickedIdx: number) {
             gap: 6px;
             padding: 4px 6px;
             border: 1px solid var(--studioBorder);
-            border-radius: 6px;
+            border-radius: var(--studioRadiusSm);
             background: var(--studioBgElevated);
             cursor: pointer;
             text-align: left;
@@ -1083,7 +1083,7 @@ function openShotLightbox(clickedIdx: number) {
             flex-direction: column;
             gap: 4px;
             padding: 6px 8px;
-            border-radius: 6px;
+            border-radius: var(--studioRadiusSm);
             background: var(--studioBgElevated);
             font-size: 11.5px;
 

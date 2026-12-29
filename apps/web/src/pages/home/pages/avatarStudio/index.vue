@@ -1,11 +1,11 @@
 <template>
-  <section class="avatarStudioRoot" aria-label="人物生成工作台">
+  <section class="avatarStudioRoot" aria-label="制片工坊">
     <div v-if="studio.loading.value" class="emptyState fullHeightState">
-      <strong>正在加载人物生成工作台…</strong>
+      <strong>正在加载制片工坊…</strong>
     </div>
 
     <div v-else-if="studio.bootError.value" class="emptyState fullHeightState">
-      <strong class="bootErrorTitle">无法连接到人物工作台服务</strong>
+      <strong class="bootErrorTitle">无法连接到制片工坊服务</strong>
       <span class="mutedText">{{ studio.bootError.value }}</span>
       <button type="button" class="studioBtn btnPrimary" @click="studio.init()">
         重新加载
@@ -14,19 +14,16 @@
 
     <template v-else>
       <topBar />
-      <div class="studioBody">
-        <sideNav />
-        <main class="mainStage">
-          <libraryView v-show="studio.tab.value === 'library'" />
-          <createView v-show="studio.tab.value === 'create'" />
-          <storyboardView v-show="studio.tab.value === 'storyboard'" />
-          <imagePromptView v-show="studio.tab.value === 'imagePrompt'" />
-          <inboxView v-if="studio.tab.value === 'inbox'" :key="studio.currentRoot.value" />
-          <recipesView v-if="studio.tab.value === 'recipes'" />
-          <queueView v-if="studio.tab.value === 'queue'" />
-          <settingsView v-if="studio.tab.value === 'settings'" />
-        </main>
-      </div>
+      <main class="mainStage">
+        <libraryView v-show="studio.tab.value === 'library'" />
+        <createView v-show="studio.tab.value === 'create'" />
+        <storyboardView v-show="studio.tab.value === 'storyboard'" />
+        <imagePromptView v-show="studio.tab.value === 'imagePrompt'" />
+        <inboxView v-if="studio.tab.value === 'inbox'" :key="studio.currentRoot.value" />
+        <recipesView v-if="studio.tab.value === 'recipes'" />
+        <queueView v-if="studio.tab.value === 'queue'" />
+        <settingsView v-if="studio.tab.value === 'settings'" />
+      </main>
       <statusFooter />
 
       <characterDrawer v-if="studio.characterFolder.value" :key="`${studio.currentRoot.value}:${studio.characterFolder.value}`" />
@@ -61,16 +58,16 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
+import { onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { IconArrowBackUp, IconX } from "@tabler/icons-vue";
 import characterDrawer from "./components/characterDrawer.vue";
 import lightbox from "./components/lightbox.vue";
 import regenerateImageModal from "./components/regenerateImageModal.vue";
 import reviewModal from "./components/reviewModal.vue";
-import sideNav from "./components/sideNav.vue";
 import statusFooter from "./components/statusFooter.vue";
 import topBar from "./components/topBar.vue";
-import type { ToastMessage } from "./types";
+import type { AvatarStudioNavBadge } from "./navItems";
+import type { NavTab, ToastMessage } from "./types";
 import { createStudioContext, provideStudioContext } from "./useStudio";
 import createView from "./views/createView.vue";
 import imagePromptView from "./views/imagePromptView.vue";
@@ -82,11 +79,28 @@ import settingsView from "./views/settingsView.vue";
 import storyboardView from "./views/storyboardView.vue";
 
 const props = defineProps<{ active?: boolean }>();
+const emit = defineEmits<{ updateBadges: [badges: Partial<Record<NavTab, AvatarStudioNavBadge>>] }>();
+const tabModel = defineModel<NavTab>("tab", { default: "library" });
 
-const studio = createStudioContext();
+const studio = createStudioContext(tabModel);
 provideStudioContext(studio);
 
 const undoBusyId = ref<string | null>(null);
+
+watchEffect(() => {
+  const activeQueueCount = studio.batches.value.filter(b =>
+    ["running", "pausing", "paused", "queued", "awaiting_review", "first_failed"].includes(b.state),
+  ).length;
+  const hasReview = studio.batches.value.some(b => b.state === "awaiting_review" || b.state === "first_failed");
+  const unpromotedInbox = studio.inbox.value?.items.filter(i => !i.promotedFolder).length ?? 0;
+
+  emit("updateBadges", {
+    library: studio.scan.value?.folders.length ? { count: studio.scan.value.folders.length } : undefined,
+    inbox: unpromotedInbox ? { count: unpromotedInbox } : undefined,
+    recipes: studio.recipes.value.length ? { count: studio.recipes.value.length } : undefined,
+    queue: activeQueueCount || hasReview ? { count: activeQueueCount || undefined, warn: hasReview } : undefined,
+  });
+});
 
 watch(
   () => props.active,
@@ -126,7 +140,7 @@ async function runUndo(toast: ToastMessage) {
 
 <style lang="scss" scoped>
 .fullHeightState {
-  grid-row: 1 / -1;
+  flex: 1;
   height: 100%;
 
   .bootErrorTitle {

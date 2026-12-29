@@ -19,11 +19,66 @@
         <div class="fieldGroup">
           <span class="fieldLabel">ComfyUI 服务地址</span>
           <div class="serverInputRow">
-            <input v-model="server" class="studioInput mono" placeholder="http://127.0.0.1:18190" />
+            <input
+              v-model="server"
+              class="studioInput mono"
+              list="studioComfyServerPresets"
+              placeholder="http://127.0.0.1:18190"
+            />
+            <datalist id="studioComfyServerPresets">
+              <option v-for="url in comfyServerPresets" :key="url" :value="url" />
+            </datalist>
             <button type="button" class="studioBtn" :disabled="testing" @click="handleTestComfy">
               <icon-refresh :size="14" :class="{ spin: testing }" />
               {{ testing ? "探测中…" : "测试连接" }}
             </button>
+          </div>
+        </div>
+
+        <div class="workflowBindingsBox">
+          <div class="bindingsHead">
+            <div class="bindingsTitle">
+              <strong>工作流管理联动</strong>
+              <span class="mutedText">同步后可在「工作流管理」中查看依赖、版本历史与远端部署，绑定修改后工坊自动生效。</span>
+            </div>
+            <div class="bindingsActions">
+              <button
+                type="button"
+                class="studioBtn btnSm"
+                :disabled="syncingWorkflows"
+                @click="handleSyncWorkflows"
+              >
+                <icon-refresh :size="13" :class="{ spin: syncingWorkflows }" />
+                {{ syncingWorkflows ? "同步中…" : "同步内置工作流" }}
+              </button>
+              <button
+                v-if="openHomeSection"
+                type="button"
+                class="studioBtn btnSm btnGhost"
+                @click="openHomeSection('workflows')"
+              >
+                <icon-git-branch :size="13" />
+                打开工作流管理
+              </button>
+            </div>
+          </div>
+
+          <div class="bindingsGrid">
+            <div v-for="item in workflowBindingRows" :key="item.kind" class="bindingItem">
+              <span class="bindingKind">{{ item.label }}</span>
+              <template v-if="item.binding">
+                <span class="bindingName" :title="item.binding.name">
+                  {{ item.binding.name }} · v{{ item.binding.currentVersion }}
+                </span>
+                <span class="studioTag" :class="item.binding.compatible ? 'accent' : 'warn'">
+                  {{ item.binding.compatible ? "已绑定生效" : "结构不兼容 · 回退内置" }}
+                </span>
+              </template>
+              <template v-else>
+                <span class="mutedText">使用内置模板</span>
+                <span class="studioTag">默认</span>
+              </template>
+            </div>
           </div>
         </div>
 
@@ -51,67 +106,16 @@
       </section>
 
       <section class="cardPanel settingsCard">
-        <div class="sectionHead">
-          <strong class="sectionHeading">AI 提示词起草服务（OpenAI 兼容接口）</strong>
-          <span class="studioTag" :class="bootstrap?.aiKeyConfigured ? 'accent' : 'warn'">
-            {{ bootstrap?.aiKeyConfigured ? "密钥就绪" : "未检测到密钥" }}
-          </span>
-        </div>
-
-        <div class="gridTwo">
-          <div class="fieldGroup">
-            <span class="fieldLabel">Chat Completions 接口地址</span>
-            <input v-model="endpoint" class="studioInput mono" placeholder="https://api.openai.com/v1" />
-          </div>
-          <div class="fieldGroup">
-            <div class="fieldLabel">
-              <span>模型名称</span>
-              <button
-                type="button"
-                class="studioBtn btnSm btnGhost"
-                :disabled="loadingModels || !endpoint.trim()"
-                @click="handleFetchModels"
-              >
-                <icon-refresh :size="12" :class="{ spin: loadingModels }" />
-                {{ loadingModels ? "获取中…" : "获取模型" }}
-              </button>
-            </div>
-            <input
-              v-model="model"
-              class="studioInput mono"
-              list="studioSettingsModelOptions"
-              placeholder="输入或选择模型 ID"
-            />
-            <datalist id="studioSettingsModelOptions">
-              <option v-for="item in remoteModels" :key="item" :value="item" />
-            </datalist>
-          </div>
-        </div>
-
-        <div class="gridTwo">
-          <div class="fieldGroup">
-            <span class="fieldLabel">Temperature ({{ temperature }})</span>
-            <input v-model.number="temperature" type="range" min="0" max="1.5" step="0.05" class="tempRange" />
-          </div>
-          <div class="fieldGroup">
-            <span class="fieldLabel">每轮起草条数 (1–25)</span>
-            <input v-model.number="batchSize" class="studioInput num" type="number" min="1" max="25" />
-          </div>
-        </div>
-
-        <div class="fieldGroup">
-          <div class="fieldLabel">
-            <span>自定义 API Key（留空则沿用环境变量 UNLID_API_KEY 或本机 DPAPI）</span>
-            <button type="button" class="studioBtn btnSm btnGhost" @click="handleClearApiKey">清除自定义 Key</button>
-          </div>
-          <input
-            v-model="apiKeyInput"
-            class="studioInput mono"
-            type="password"
-            placeholder="输入新密钥以覆盖保存（不会回显已保存的密钥）"
-            autocomplete="off"
-          />
-        </div>
+        <aiModelConfig
+          ref="aiConfigRef"
+          title="AI 文本与视觉模型服务"
+          hint="默认直接复用 Toonflow 已配置的文本模型，也可切换为自定义 OpenAI 兼容接口；与提示词生成器、图析与视频流水线共享。"
+          :aiConfig="bootstrap?.aiConfig"
+          :aiKeyConfigured="bootstrap?.aiKeyConfigured"
+          showBatchSize
+          :showActions="false"
+          @saved="handleAiProfileSaved"
+        />
       </section>
 
       <div class="saveRow">
@@ -136,60 +140,71 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { IconCircleCheck, IconCircleX, IconCpu, IconDeviceFloppy, IconRefresh, IconTrash } from "@tabler/icons-vue";
+import { computed, inject, ref, watch } from "vue";
+import { IconCircleCheck, IconCircleX, IconCpu, IconDeviceFloppy, IconGitBranch, IconRefresh, IconTrash } from "@tabler/icons-vue";
 import { studioApi } from "../api";
+import aiModelConfig from "../components/aiModelConfig.vue";
 import { formatBytes } from "../naming";
 import { clearThumbnailCache } from "../thumbCache";
-import type { ApprovalPolicy } from "../types";
+import type { AiProfile, ApprovalPolicy, WorkflowKind } from "../types";
 import { useStudio } from "../useStudio";
 
-const { bootstrap, comfyStatus, applyBootstrap, pushToast } = useStudio();
+const { bootstrap, comfyStatus, applyBootstrap, applyAiProfile, pushToast } = useStudio();
+const openHomeSection = inject<(section: string) => void>("openHomeSection");
 
+const aiConfigRef = ref<InstanceType<typeof aiModelConfig>>();
 const server = ref(bootstrap.value?.server || "http://127.0.0.1:18190");
-const endpoint = ref(bootstrap.value?.aiConfig.endpoint || "");
-const model = ref(bootstrap.value?.aiConfig.model || "");
-const temperature = ref(bootstrap.value?.aiConfig.temperature ?? 0.85);
-const batchSize = ref(bootstrap.value?.aiConfig.batchSize ?? 10);
-const apiKeyInput = ref("");
 const approvalPolicy = ref<ApprovalPolicy>(bootstrap.value?.defaultApprovalPolicy || "first");
 const saving = ref(false);
 const testing = ref(false);
-const loadingModels = ref(false);
-const remoteModels = ref<string[]>([]);
+const syncingWorkflows = ref(false);
 const testResult = ref<{
   ok: boolean;
   message: string;
   devices?: { name: string; vramTotal?: number; vramFree?: number }[];
 } | null>(null);
 
+const comfyServerPresets = computed(() => {
+  const list = new Set<string>(bootstrap.value?.comfyServerPresets ?? []);
+  if (bootstrap.value?.server) list.add(bootstrap.value.server);
+  return [...list];
+});
+
+const workflowBindingRows = computed(() => {
+  const bindings = bootstrap.value?.workflowBindings;
+  const rows: { kind: WorkflowKind; label: string }[] = [
+    { kind: "qwen", label: "Qwen 2.1 图生图" },
+    { kind: "krea", label: "Krea2 文生图" },
+    { kind: "h3", label: "MiniMax H3 视频" },
+  ];
+  return rows.map(row => ({
+    ...row,
+    binding: bindings?.[row.kind] ?? null,
+  }));
+});
+
 watch(bootstrap, data => {
   if (!data) return;
   server.value = data.server;
-  endpoint.value = data.aiConfig.endpoint;
-  model.value = data.aiConfig.model;
-  temperature.value = data.aiConfig.temperature;
-  batchSize.value = data.aiConfig.batchSize;
   approvalPolicy.value = data.defaultApprovalPolicy;
 });
+
+function handleAiProfileSaved(profile: AiProfile) {
+  applyAiProfile(profile);
+}
 
 async function handleSaveSettings() {
   saving.value = true;
   try {
+    const aiPayload = aiConfigRef.value?.getPayload();
     const payload: Parameters<typeof studioApi.updateSettings>[0] = {
       server: server.value,
-      aiConfig: {
-        endpoint: endpoint.value,
-        model: model.value,
-        temperature: temperature.value,
-        batchSize: batchSize.value || 10,
-      },
+      ...(aiPayload ?? {}),
       defaultApprovalPolicy: approvalPolicy.value,
     };
-    if (apiKeyInput.value.trim()) payload.aiApiKey = apiKeyInput.value.trim();
     const updated = await studioApi.updateSettings(payload);
     applyBootstrap(updated);
-    apiKeyInput.value = "";
+    aiConfigRef.value?.clearPendingKey();
     pushToast({ kind: "success", text: "设置已保存并实时生效" });
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
@@ -218,35 +233,26 @@ async function handleTestComfy() {
   }
 }
 
-async function handleFetchModels() {
-  if (!endpoint.value.trim()) return;
-  loadingModels.value = true;
+async function handleSyncWorkflows() {
+  syncingWorkflows.value = true;
   try {
-    const { models } = await studioApi.fetchAiModels({
-      endpoint: endpoint.value.trim(),
-      aiApiKey: apiKeyInput.value.trim() || undefined,
-    });
-    remoteModels.value = models;
-    if (models.length) {
-      if (!model.value.trim()) model.value = models[0]!;
-      pushToast({ kind: "success", text: `已获取 ${models.length} 个可用模型` });
+    const res = await studioApi.syncComfyWorkflows();
+    if (bootstrap.value) {
+      applyBootstrap({
+        ...bootstrap.value,
+        workflowBindings: res.workflowBindings,
+        comfyServerPresets: res.comfyServerPresets,
+      });
+    }
+    if (res.created.length > 0) {
+      pushToast({ kind: "success", text: `已同步 ${res.created.length} 个工作流至「工作流管理」` });
     } else {
-      pushToast({ kind: "info", text: "接口未返回模型列表，可继续手动输入模型名" });
+      pushToast({ kind: "info", text: "全部内置工作流均已在「工作流管理」中完成绑定" });
     }
   } catch (error) {
     pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
   } finally {
-    loadingModels.value = false;
-  }
-}
-
-async function handleClearApiKey() {
-  try {
-    const updated = await studioApi.updateSettings({ aiApiKey: "" });
-    applyBootstrap(updated);
-    pushToast({ kind: "info", text: "已清除自定义 AI 密钥（将回退使用环境变量或 Windows DPAPI）" });
-  } catch (error) {
-    pushToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+    syncingWorkflows.value = false;
   }
 }
 
@@ -287,15 +293,77 @@ async function handleClearThumbCache() {
     gap: 8px;
   }
 
+  .workflowBindingsBox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--studioBorder);
+    border-radius: var(--studioRadius);
+    background: var(--studioBgElevated);
+
+    .bindingsHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      .bindingsTitle {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 13px;
+      }
+
+      .bindingsActions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+    }
+
+    .bindingsGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+
+      .bindingItem {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 8px 10px;
+        border: 1px solid var(--studioBorder);
+        border-radius: var(--studioRadiusSm);
+        background: var(--studioBgSurface);
+
+        .bindingKind {
+          font-size: 12px;
+          color: var(--studioTextMuted);
+        }
+
+        .bindingName {
+          max-width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 12.5px;
+          font-weight: 500;
+        }
+      }
+    }
+  }
+
   .testResultBox {
     padding: 10px 12px;
-    border-radius: 8px;
+    border-radius: var(--studioRadius);
     display: flex;
     flex-direction: column;
     gap: 6px;
 
     &.ok {
-      background: var(--studioAccentSoft);
+      background: var(--studioSuccessSoft);
     }
 
     &.fail {
@@ -309,7 +377,7 @@ async function handleClearThumbCache() {
       font-weight: 600;
 
       .okIcon {
-        color: var(--studioAccent);
+        color: var(--studioSuccess);
       }
 
       .failIcon {
