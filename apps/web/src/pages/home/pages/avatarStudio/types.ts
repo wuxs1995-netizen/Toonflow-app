@@ -145,6 +145,7 @@ export interface BatchRecord {
     extraReferences?: string[];
     stylePreset?: BatchStylePreset;
     aiReview?: StoryboardAiReviewConfig;
+    aiConfig?: AiConfig;
     mergedStoryboardVideo?: boolean;
     autoConcat?: boolean;
     stitchStatus?: "running" | "done" | "failed";
@@ -189,6 +190,18 @@ export interface ComfyStatus {
 }
 
 export type AiConfigSource = "host" | "custom";
+
+export interface StudioAiModelRef {
+  source: "host";
+  providerId: string;
+  modelId: string;
+  label?: string;
+}
+
+export interface StudioAiBinding {
+  text?: StudioAiModelRef | null;
+  vision?: StudioAiModelRef | null;
+}
 
 export interface AiConfig {
   source?: AiConfigSource;
@@ -534,6 +547,7 @@ export interface VideoPipelineData {
   storyId?: string | null;
   episodeId?: string | null;
   episodeNumber?: number | null;
+  aiBinding?: StudioAiBinding | null;
   activeStep: PipelineStep;
   script: string;
   countMode: "auto" | "fixed";
@@ -652,6 +666,7 @@ export interface StoryEpisodeItem {
   continuityNote: string;
   suggestedShots: number;
   pipelineId: string | null;
+  aiBinding?: StudioAiBinding | null;
 }
 
 export interface VideoStoryData {
@@ -667,6 +682,7 @@ export interface VideoStoryData {
   videoCustomStyleText: string;
   parentFolder: string;
   storyFolder: string | null;
+  aiBinding?: StudioAiBinding | null;
   characters: PipelineCharacter[];
   sharedLooks: StorySharedLook[];
   sharedScenes: StorySharedScene[];

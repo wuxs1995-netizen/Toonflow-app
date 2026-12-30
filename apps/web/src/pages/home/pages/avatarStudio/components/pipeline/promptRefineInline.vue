@@ -46,9 +46,10 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef } from "vue";
+import { inject, onBeforeUnmount, ref, shallowRef } from "vue";
 import { IconArrowBackUp, IconPlayerStop, IconSparkles } from "@tabler/icons-vue";
 import { studioApi } from "../../api";
+import type { StudioAiBinding } from "../../types";
 
 const props = withDefaults(defineProps<{
   mode: "qwen" | "krea" | "h3";
@@ -63,6 +64,13 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   applied: [payload: { prompt: string; negative: string; summary: string }];
 }>();
+
+const getActivePipelineScope = inject<(() => {
+  pipelineId?: string;
+  storyId?: string;
+  episodeId?: string;
+  aiBinding?: StudioAiBinding | null;
+}) | null>("avatarStudioPipelineScope", null);
 
 const feedback = ref("");
 const running = ref(false);
@@ -86,12 +94,17 @@ async function handleRefine() {
   const prevNegative = props.negative;
 
   try {
+    const scope = getActivePipelineScope?.();
     const res = await studioApi.refinePrompt(
       {
         mode: props.mode,
         prompt: prevPrompt,
         negative: prevNegative,
         feedback: fb,
+        ...(scope?.pipelineId ? { pipelineId: scope.pipelineId } : {}),
+        ...(scope?.storyId ? { storyId: scope.storyId } : {}),
+        ...(scope?.episodeId ? { episodeId: scope.episodeId } : {}),
+        ...(scope && "aiBinding" in scope ? { aiBinding: scope.aiBinding } : {}),
       },
       abort.signal,
     );

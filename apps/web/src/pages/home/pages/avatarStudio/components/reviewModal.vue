@@ -435,12 +435,14 @@ async function handleAiRefine() {
   const beforePrompt = tweakPrompt.value;
   const beforeNegative = tweakNegative.value;
   try {
+    const pipelineId = typeof batch.value.config.pipelineId === "string" ? batch.value.config.pipelineId : undefined;
     const res = await studioApi.refinePrompt(
       {
         mode: batch.value.mode,
         prompt: currentPrompt,
         negative: supportsNegative.value ? tweakNegative.value : "",
         feedback,
+        ...(pipelineId ? { pipelineId } : {}),
       },
       controller.signal,
     );

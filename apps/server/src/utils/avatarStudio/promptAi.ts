@@ -7,7 +7,7 @@ import { getConfiguredModel, getConfiguredProviders, listAiModels, providerSchem
 import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { defaultAiConfig } from "./config";
 import { shrinkImageForVision } from "./mediaVision";
-import type { AiConfig, ShotFirstFrameMode, ShotTransitionType } from "./types";
+import type { AiConfig, ShotFirstFrameMode, ShotTransitionType, StudioAiBinding, StudioAiModelRef } from "./types";
 
 const runFile = promisify(execFile);
 
@@ -239,6 +239,53 @@ function normalizeEndpointPath(pathname: string): string {
 
 const legacyDefaultMaxTokens = 4096;
 const maxAllowedTokens = 65536;
+
+export function normalizeAiModelRef(raw: unknown): StudioAiModelRef | null {
+  if (!raw || typeof raw !== "object") return null;
+  const input = raw as Record<string, unknown>;
+  const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+  const modelId = typeof input.modelId === "string" ? input.modelId.trim() : "";
+  if (!providerId || !modelId) return null;
+  const label = typeof input.label === "string" ? input.label.trim().slice(0, 200) : "";
+  return {
+    source: "host",
+    providerId,
+    modelId,
+    ...(label ? { label } : {}),
+  };
+}
+
+export function normalizeAiBinding(raw: unknown): StudioAiBinding | null {
+  if (!raw || typeof raw !== "object") return null;
+  const input = raw as Record<string, unknown>;
+  const text = normalizeAiModelRef(input.text);
+  const vision = normalizeAiModelRef(input.vision);
+  if (!text && !vision) return null;
+  return {
+    ...(text ? { text } : {}),
+    ...(vision ? { vision } : {}),
+  };
+}
+
+export function sameAiBinding(a?: StudioAiBinding | null, b?: StudioAiBinding | null): boolean {
+  const na = normalizeAiBinding(a);
+  const nb = normalizeAiBinding(b);
+  return (na?.text?.providerId ?? "") === (nb?.text?.providerId ?? "")
+    && (na?.text?.modelId ?? "") === (nb?.text?.modelId ?? "")
+    && (na?.vision?.providerId ?? "") === (nb?.vision?.providerId ?? "")
+    && (na?.vision?.modelId ?? "") === (nb?.vision?.modelId ?? "");
+}
+
+export function applyAiModelRef(base: AiConfig, ref: StudioAiModelRef | null | undefined): AiConfig {
+  if (!ref) return base;
+  return normalizeAiConfig({
+    ...base,
+    source: "host",
+    providerId: ref.providerId,
+    modelId: ref.modelId,
+    model: ref.label || ref.modelId,
+  });
+}
 
 export function normalizeAiConfig(raw: unknown = {}): AiConfig {
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};

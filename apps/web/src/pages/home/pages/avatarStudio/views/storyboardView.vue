@@ -149,7 +149,43 @@
         </div>
 
         <div class="topbarRight">
+          <aiModelBindingPicker
+            v-if="showPipelineStage && activePipeline"
+            variant="badge"
+            :modelValue="activePipeline.data.aiBinding"
+            :parentBinding="currentPipelineStory?.data.aiBinding ?? null"
+            :globalConfig="bootstrap?.aiConfig"
+            :globalReady="bootstrap?.aiKeyConfigured"
+            :title="currentPipelineStory ? '当前剧集 AI 模型' : '当前短片 AI 模型'"
+            :subtitle="currentPipelineStory
+              ? '仅覆盖本集的拆镜策划、提示词微调、视频统筹与 AI 质检'
+              : '仅覆盖本短片的拆镜策划、提示词微调、视频统筹与 AI 质检'"
+            :inheritSourceName="currentPipelineStory ? '本故事' : '工坊全局'"
+            :inheritTag="currentPipelineStory ? '跟随本剧' : '跟随全局'"
+            :overrideTag="currentPipelineStory ? '本集指定' : '本片指定'"
+            :showGlobalConfigAction="true"
+            @update:modelValue="handleUpdatePipelineAiBinding"
+            @openGlobalConfig="openAiConfigModal"
+          />
+
+          <aiModelBindingPicker
+            v-else-if="workMode === 'story' && activeStory"
+            variant="badge"
+            :modelValue="activeStory.data.aiBinding"
+            :globalConfig="bootstrap?.aiConfig"
+            :globalReady="bootstrap?.aiKeyConfigured"
+            title="全剧默认 AI 模型"
+            subtitle="用于故事拓展，并作为未单独覆盖剧集的默认模型"
+            inheritSourceName="工坊全局"
+            inheritTag="跟随全局"
+            overrideTag="全剧指定"
+            :showGlobalConfigAction="true"
+            @update:modelValue="handleUpdateStoryAiBinding"
+            @openGlobalConfig="openAiConfigModal"
+          />
+
           <button
+            v-else
             type="button"
             class="studioBtn btnSm"
             :title="bootstrap?.aiConfig.endpoint || '配置 AI 模型 API'"
@@ -532,8 +568,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { ElMessageBox } from "element-plus";
+import { refreshModelChoices } from "@/stores/settings";
 import {
   IconArrowLeft,
   IconBolt,
@@ -553,6 +590,7 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import { studioApi } from "../api";
+import aiModelBindingPicker from "../components/aiModelBindingPicker.vue";
 import aiModelConfig from "../components/aiModelConfig.vue";
 import pipelineAssetsStep from "../components/pipeline/pipelineAssetsStep.vue";
 import {
@@ -584,6 +622,7 @@ import type {
   PipelineStep,
   PipelineVideoMode,
   ShotTransitionType,
+  StudioAiBinding,
   VideoPipelineData,
   VideoPipelineRecord,
   VideoStoryData,
@@ -919,6 +958,45 @@ function mergeServerRuntimeFields(target: VideoPipelineRecord, server: VideoPipe
 
 const activePipeline = computed(() => localPipeline.value);
 const activeStep = computed<PipelineStep>(() => activePipeline.value?.data.activeStep ?? "plan");
+const currentPipelineStory = computed<VideoStoryRecord | null>(() => {
+  const sid = activePipeline.value?.data.storyId;
+  if (!sid) return null;
+  if (localStory.value?.id === sid) return localStory.value;
+  return workspaceStories.value.find(s => s.id === sid) ?? null;
+});
+
+provide("avatarStudioPipelineScope", () => {
+  const current = activePipeline.value;
+  if (!current) return {};
+  return {
+    pipelineId: current.id,
+    storyId: current.data.storyId || undefined,
+    episodeId: current.data.episodeId || undefined,
+    aiBinding: current.data.aiBinding ?? null,
+  };
+});
+
+function handleUpdateStoryAiBinding(binding: StudioAiBinding | null) {
+  mutateStory(draft => {
+    draft.aiBinding = binding;
+  });
+}
+
+function handleUpdatePipelineAiBinding(binding: StudioAiBinding | null) {
+  const current = activePipeline.value;
+  if (!current) return;
+  mutatePipeline(draft => {
+    draft.aiBinding = binding;
+  });
+  if (current.data.storyId && current.data.episodeId && localStory.value?.id === current.data.storyId) {
+    const matchedEp = localStory.value.data.episodes.find(e => e.id === current.data.episodeId);
+    if (matchedEp) matchedEp.aiBinding = binding;
+  }
+}
+
+onMounted(() => {
+  void refreshModelChoices().catch(() => {});
+});
 
 async function switchWorkMode(next: "story" | "standalone") {
   if (workMode.value === next) return;
@@ -1092,11 +1170,14 @@ async function handleExpandStory() {
   }, 100);
 
   try {
+    await flushStorySave();
     const d = current.data;
     const style = resolveStylePreset(d.stylePresetId, d.customStyleText);
     const episodeCount = d.episodeCountMode === "auto" ? 0 : Math.min(20, Math.max(2, Math.round(d.targetEpisodeCount || 4)));
     const expanded = await studioApi.expandStory(
       {
+        storyId: current.id,
+        aiBinding: d.aiBinding ?? null,
         background: d.background.trim(),
         premise: d.premise.trim(),
         episodeCount,
@@ -1235,11 +1316,15 @@ async function handleRewriteStoryEpisode(episodeId: string) {
 
   rewritingEpisodeId.value = episodeId;
   try {
+    await flushStorySave();
     const d = current.data;
     const style = resolveStylePreset(d.stylePresetId, d.customStyleText);
     const prev = epIdx > 0 ? d.episodes[epIdx - 1] : null;
     const next = epIdx < d.episodes.length - 1 ? d.episodes[epIdx + 1] : null;
     const rewritten = await studioApi.rewriteStoryEpisode({
+      storyId: current.id,
+      episodeId: ep.id,
+      aiBinding: ep.aiBinding ?? null,
       storyTitle: current.title,
       background: d.background,
       outline: d.outline,
@@ -2060,8 +2145,13 @@ async function handleRunPlan() {
         ].filter(Boolean).join("\n")
       : "";
 
+    await flushSave();
     const plan = await studioApi.planPipeline(
       {
+        pipelineId: current.id,
+        storyId: d.storyId || undefined,
+        episodeId: d.episodeId || undefined,
+        aiBinding: d.aiBinding ?? null,
         script: d.script.trim(),
         count: targetCount,
         aspectRatio: d.aspectRatio,

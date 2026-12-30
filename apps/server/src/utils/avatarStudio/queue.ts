@@ -408,8 +408,10 @@ export function createQueueEngine({
     const rawAiReview = (batch.mode === "storyboard" || batch.mode === "h3")
       ? (batch.config.aiReview as StoryboardAiReviewConfig | undefined)
       : undefined;
-    const isVideoReview = batch.mode === "h3" && Boolean(rawAiReview?.enabled && getAiRuntime);
-    const isImageReview = batch.mode === "storyboard" && Boolean(rawAiReview?.enabled && getAiRuntime);
+    const snapshotAiConfig = batch.config.aiConfig;
+    const hasAiRuntime = Boolean(snapshotAiConfig || getAiRuntime);
+    const isVideoReview = batch.mode === "h3" && Boolean(rawAiReview?.enabled && hasAiRuntime);
+    const isImageReview = batch.mode === "storyboard" && Boolean(rawAiReview?.enabled && hasAiRuntime);
     const aiReviewEnabled = isImageReview || isVideoReview;
     const maxRetries = aiReviewEnabled
       ? Math.min(isVideoReview ? 2 : 3, Math.max(1, Math.round(Number(rawAiReview?.maxRetries) || (isVideoReview ? 1 : 2))))
@@ -583,7 +585,11 @@ export function createQueueEngine({
 
       let review;
       try {
-        const aiRuntime = getAiRuntime!();
+        const fallbackRuntime = getAiRuntime?.();
+        const reviewConfig = snapshotAiConfig ?? fallbackRuntime!.config;
+        const reviewApiKey = reviewConfig.source === "host"
+          ? null
+          : (fallbackRuntime?.apiKey ?? null);
         if (isVideoReview) {
           const sheet = await extractVideoContactSheet(join(targetDir, finalFilename), signal);
           if (reviewDir && candidateSeedName) {
@@ -607,8 +613,8 @@ export function createQueueEngine({
               maxRetries,
             },
             {
-              config: aiRuntime.config,
-              apiKey: aiRuntime.apiKey,
+              config: reviewConfig,
+              apiKey: reviewApiKey,
               signal,
             },
           );
@@ -639,8 +645,8 @@ export function createQueueEngine({
               maxRetries,
             },
             {
-              config: aiRuntime.config,
-              apiKey: aiRuntime.apiKey,
+              config: reviewConfig,
+              apiKey: reviewApiKey,
               signal,
             },
           );

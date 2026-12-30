@@ -6,9 +6,24 @@ import u from "@/utils";
 
 const router = Router();
 
+const aiModelRefSchema = z.object({
+  source: z.literal("host"),
+  providerId: z.string().trim().min(1).max(100),
+  modelId: z.string().trim().min(1).max(200),
+  label: z.string().max(200).optional(),
+});
+
+const aiBindingSchema = z.object({
+  text: aiModelRefSchema.nullable().optional(),
+  vision: aiModelRefSchema.nullable().optional(),
+}).nullable().optional();
+
 export default router.post(
   "/",
   validateFields({
+    storyId: z.string().max(100).optional(),
+    episodeId: z.string().max(100).optional(),
+    aiBinding: aiBindingSchema,
     storyTitle: z.string().max(120).optional(),
     background: z.string().max(4000).optional(),
     outline: z.string().max(6000).optional(),

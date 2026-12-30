@@ -16,6 +16,7 @@ import type {
   ResourceScan,
   ShotTransitionType,
   StitchedVideoRecord,
+  StudioAiBinding,
   StudioWorkflowBindingInfo,
   VideoPipelineData,
   VideoPipelineRecord,
@@ -311,6 +312,10 @@ export const studioApi = {
 
   planPipeline: (
     payload: {
+      pipelineId?: string;
+      storyId?: string;
+      episodeId?: string;
+      aiBinding?: StudioAiBinding | null;
       script: string;
       count?: number;
       aspectRatio?: PipelineAspectRatio;
@@ -379,6 +384,8 @@ export const studioApi = {
 
   expandStory: (
     payload: {
+      storyId?: string;
+      aiBinding?: StudioAiBinding | null;
       background?: string;
       premise: string;
       episodeCount?: number;
@@ -413,6 +420,9 @@ export const studioApi = {
 
   rewriteStoryEpisode: (
     payload: {
+      storyId?: string;
+      episodeId?: string;
+      aiBinding?: StudioAiBinding | null;
       storyTitle?: string;
       background?: string;
       outline?: string;
@@ -578,7 +588,16 @@ export const studioApi = {
     http<{ cancelled: boolean }>({ method: "POST", url: "/api/avatarStudio/ai/cancelDraft", data: { draftId } }),
 
   refinePrompt: (
-    payload: { mode: string; prompt: string; negative?: string; feedback: string },
+    payload: {
+      mode: string;
+      prompt: string;
+      negative?: string;
+      feedback: string;
+      pipelineId?: string;
+      storyId?: string;
+      episodeId?: string;
+      aiBinding?: StudioAiBinding | null;
+    },
     signal?: AbortSignal,
   ) =>
     http<{ prompt: string; negative: string; summary: string }>({

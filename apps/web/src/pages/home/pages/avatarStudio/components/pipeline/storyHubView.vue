@@ -167,6 +167,26 @@
           </div>
 
           <div class="fieldGroup">
+            <div class="fieldLabel">
+              <span>全剧默认 AI 文本 / 视觉模型</span>
+              <span class="mutedText">各集默认沿用此模型，也可在右侧每集卡片单独切换</span>
+            </div>
+            <aiModelBindingPicker
+              variant="field"
+              placement="bottom-start"
+              :modelValue="data.aiBinding"
+              :globalConfig="bootstrap?.aiConfig"
+              :globalReady="bootstrap?.aiKeyConfigured"
+              title="全剧默认 AI 模型"
+              subtitle="故事拓展、角色规划以及未单独覆盖的剧集均使用此配置"
+              inheritSourceName="工坊全局"
+              inheritTag="跟随全局"
+              overrideTag="全剧指定"
+              @update:modelValue="val => updateData({ aiBinding: val })"
+            />
+          </div>
+
+          <div class="fieldGroup">
             <span class="fieldLabel">世界观与时代背景（可选）</span>
             <textarea
               :value="data.background"
@@ -590,6 +610,20 @@
                   {{ episodeStatusMeta(ep).label }}
                 </span>
 
+                <aiModelBindingPicker
+                  variant="badge"
+                  :modelValue="ep.aiBinding"
+                  :parentBinding="data.aiBinding"
+                  :globalConfig="bootstrap?.aiConfig"
+                  :globalReady="bootstrap?.aiKeyConfigured"
+                  :title="`第 ${String(idx + 1).padStart(2, '0')} 集 AI 模型`"
+                  subtitle="仅覆盖本集的剧情重写、分镜策划、视频统筹、提示词与 AI 质检"
+                  inheritSourceName="本故事"
+                  inheritTag="跟随本剧"
+                  overrideTag="本集指定"
+                  @update:modelValue="val => updateEpisode(ep.id, { aiBinding: val })"
+                />
+
                 <div class="epOrderOps">
                   <button
                     type="button"
@@ -738,6 +772,7 @@ import type {
   VideoStoryRecord,
 } from "../../types";
 import { useStudio } from "../../useStudio";
+import aiModelBindingPicker from "../aiModelBindingPicker.vue";
 import videoResult, { type VideoPlayable } from "../videoResult.vue";
 import videoPostProcessBar from "./videoPostProcessBar.vue";
 import {
@@ -793,7 +828,7 @@ const emit = defineEmits<{
   "update:expandSystemPrompt": [val: string];
 }>();
 
-const { scan, openLightbox } = useStudio();
+const { bootstrap, scan, openLightbox } = useStudio();
 const showExpandRule = ref(false);
 const charDragOver = ref(false);
 const dropTargetCharId = ref<string | null>(null);

@@ -11,13 +11,16 @@ import {
   defaultH3MultiShotSystemPrompt,
   defaultH3SystemPrompt,
   draftPrompts,
+  normalizeAiBinding,
   planVideoDirecting,
+  sameAiBinding,
   sanitizeShotPromptForH3,
 } from "./promptAi";
 import type { QueueEngine } from "./queue";
 import { imageMime, isInternalDir, resolveFolderDir, resourcePath, validName } from "./resources";
 import type {
   AiConfig,
+  AiRuntimeScope,
   ApprovalPolicy,
   BatchAsset,
   BatchJobInput,
@@ -143,6 +146,7 @@ export function createDefaultPipelineData(options: {
   const ratio = options.aspectRatio ?? "16:9";
   const matchedSizes = defaultSizesForRatio(ratio);
   return {
+    aiBinding: null,
     activeStep: "plan",
     script: "",
     countMode: "auto",
@@ -323,7 +327,7 @@ export function createPipelineEngine({
   events: EventHub;
   getQueue: () => QueueEngine;
   getComfyClient: () => ComfyClient;
-  getAiRuntime: () => { config: AiConfig; apiKey: string | null };
+  getAiRuntime: (scope?: AiRuntimeScope) => { config: AiConfig; apiKey: string | null };
 }) {
   const advancing = new Set<string>();
   const autoRunPromptControllers = new Map<string, AbortController>();
@@ -495,6 +499,11 @@ export function createPipelineEngine({
       const pipeline = db.getPipeline(ep.pipelineId);
       if (!pipeline) continue;
       let dirty = false;
+      const nextBinding = normalizeAiBinding(ep.aiBinding);
+      if (!sameAiBinding(pipeline.data.aiBinding, nextBinding)) {
+        pipeline.data.aiBinding = nextBinding;
+        dirty = true;
+      }
       for (const sChar of story.data.characters) {
         const existing = pipeline.data.characters.find(c => c.id === sChar.id);
         if (!existing) {
@@ -1439,6 +1448,9 @@ export function createPipelineEngine({
     if (!jobs.length) return null;
 
     const policy = options.approvalPolicy ?? (jobs.length === 1 ? "none" : pipeline.data.approvalPolicy);
+    const reviewAiConfig = pipeline.data.aiReviewEnabled
+      ? getAiRuntime({ pipelineId: pipeline.id, purpose: "vision" }).config
+      : undefined;
     const batch = getQueue().enqueueBatch({
       workspaceRoot: pipeline.workspaceRoot,
       mode: "storyboard",
@@ -1455,6 +1467,7 @@ export function createPipelineEngine({
         ...(pipeline.data.aiReviewEnabled
           ? { aiReview: { enabled: true, maxRetries: pipeline.data.aiReviewMaxRetries } }
           : {}),
+        ...(reviewAiConfig ? { aiConfig: reviewAiConfig } : {}),
       },
       jobs,
     });
@@ -1568,13 +1581,16 @@ export function createPipelineEngine({
   ): Promise<VideoPipelineRecord> {
     let pipeline = db.getPipeline(pipelineId);
     if (!pipeline) throw new ConflictError("未找到对应的视频流水线项目");
-    const aiRuntime = getAiRuntime();
     const videoStyle = resolvePipelineStyle(
       pipeline.data.videoStylePresetId || pipeline.data.stylePresetId,
       pipeline.data.videoCustomStyleText || pipeline.data.customStyleText,
     );
     const audio = pipeline.data.h3Params.audio !== false;
     const shotImages = await loadShotVisionImages(pipeline, targets, signal, 12);
+    const aiRuntime = getAiRuntime({
+      pipelineId: pipeline.id,
+      purpose: shotImages.length > 0 ? "vision" : "text",
+    });
 
     const directed = await planVideoDirecting(
       {
@@ -1841,7 +1857,8 @@ export function createPipelineEngine({
     let pipeline = db.getPipeline(pipelineId);
     if (!pipeline) throw new ConflictError("未找到对应的视频流水线项目");
     const mode = options.mode ?? pipeline.data.videoMode;
-    const aiRuntime = getAiRuntime();
+    const textAiRuntime = getAiRuntime({ pipelineId: pipeline.id, purpose: "text" });
+    const visionAiRuntime = getAiRuntime({ pipelineId: pipeline.id, purpose: "vision" });
     const singleSys = options.h3SingleSystemPrompt?.trim()
       || db.listRecipes("h3_single_system").find(r => r.isDefault)?.prompt
       || defaultH3SystemPrompt;
@@ -1878,10 +1895,11 @@ export function createPipelineEngine({
       const started = Date.now();
       const reqText = buildMergedH3Request(pipeline, mergedTargets, { multiClipConcat: false });
       const mergedImages = await loadShotVisionImages(pipeline, mergedTargets, signal, 9);
+      const activeAi = mergedImages.length ? visionAiRuntime : textAiRuntime;
       const prompts = await draftPrompts(reqText, 1, {
         systemPrompt: multiSys,
-        config: aiRuntime.config,
-        apiKey: aiRuntime.apiKey,
+        config: activeAi.config,
+        apiKey: activeAi.apiKey,
         signal,
         ...(mergedImages.length ? { images: mergedImages } : {}),
       });
@@ -1957,10 +1975,11 @@ export function createPipelineEngine({
           nextContext,
         });
         const groupImages = await loadShotVisionImages(pipeline, groupShots, signal, 9);
+        const activeAi = groupImages.length ? visionAiRuntime : textAiRuntime;
         const prompts = await draftPrompts(reqText, 1, {
           systemPrompt: multiSys,
-          config: aiRuntime.config,
-          apiKey: aiRuntime.apiKey,
+          config: activeAi.config,
+          apiKey: activeAi.apiKey,
           signal,
           ...(groupImages.length ? { images: groupImages } : {}),
         });
@@ -2020,10 +2039,11 @@ export function createPipelineEngine({
         const started = Date.now();
         const reqText = buildSingleH3Request(snap, freshShot, idx, scopeShots);
         const shotImages = await loadShotVisionImages(snap, [freshShot], signal, 1);
+        const activeAi = shotImages.length ? visionAiRuntime : textAiRuntime;
         const prompts = await draftPrompts(reqText, 1, {
           systemPrompt: singleSys,
-          config: aiRuntime.config,
-          apiKey: aiRuntime.apiKey,
+          config: activeAi.config,
+          apiKey: activeAi.apiKey,
           signal,
           ...(shotImages.length ? { images: shotImages } : {}),
         });
@@ -2063,6 +2083,9 @@ export function createPipelineEngine({
       : undefined;
     const videoAiReviewPayload = pipeline.data.videoAiReviewEnabled
       ? { enabled: true, maxRetries: Math.min(2, Math.max(1, Math.round(pipeline.data.videoAiReviewMaxRetries ?? 1))) }
+      : undefined;
+    const videoReviewAiConfig = videoAiReviewPayload
+      ? getAiRuntime({ pipelineId: pipeline.id, purpose: "vision" }).config
       : undefined;
 
     const readyShots = pipeline.data.shots.filter(isShotReady);
@@ -2104,6 +2127,7 @@ export function createPipelineEngine({
           pipelineStage: "video",
           ...(stylePayload ? { stylePreset: stylePayload } : {}),
           ...(videoAiReviewPayload ? { aiReview: videoAiReviewPayload } : {}),
+          ...(videoReviewAiConfig ? { aiConfig: videoReviewAiConfig } : {}),
         },
         jobs: [{
           id: jobId,
@@ -2205,6 +2229,7 @@ export function createPipelineEngine({
           pipelineItems: links,
           ...(stylePayload ? { stylePreset: stylePayload } : {}),
           ...(videoAiReviewPayload ? { aiReview: videoAiReviewPayload } : {}),
+          ...(videoReviewAiConfig ? { aiConfig: videoReviewAiConfig } : {}),
         },
         jobs,
       });
@@ -2284,6 +2309,7 @@ export function createPipelineEngine({
         pipelineItems: links,
         ...(stylePayload ? { stylePreset: stylePayload } : {}),
         ...(videoAiReviewPayload ? { aiReview: videoAiReviewPayload } : {}),
+        ...(videoReviewAiConfig ? { aiConfig: videoReviewAiConfig } : {}),
       },
       jobs,
     });

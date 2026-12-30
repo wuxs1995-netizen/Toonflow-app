@@ -6,6 +6,18 @@ import u from "@/utils";
 
 const router = Router();
 
+const aiModelRefSchema = z.object({
+  source: z.literal("host"),
+  providerId: z.string().trim().min(1).max(100),
+  modelId: z.string().trim().min(1).max(200),
+  label: z.string().max(200).optional(),
+});
+
+const aiBindingSchema = z.object({
+  text: aiModelRefSchema.nullable().optional(),
+  vision: aiModelRefSchema.nullable().optional(),
+}).nullable().optional();
+
 export default router.post(
   "/",
   validateFields({
@@ -13,6 +25,10 @@ export default router.post(
     prompt: z.string().trim().min(1).max(16000),
     negative: z.string().max(8000).optional(),
     feedback: z.string().trim().min(1).max(4000),
+    pipelineId: z.string().max(100).optional(),
+    storyId: z.string().max(100).optional(),
+    episodeId: z.string().max(100).optional(),
+    aiBinding: aiBindingSchema,
   }),
   async (req, res) => {
     if (!u.workspace.isLocalWorkspaceRequest(req)) {

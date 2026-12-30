@@ -26,6 +26,7 @@ import {
 import { createDefaultPipelineData, createPipelineEngine, type PipelineEngine } from "./pipelineEngine";
 import {
   analyzeImagePrompt,
+  applyAiModelRef,
   defaultH3MultiShotSystemPrompt,
   defaultH3SystemPrompt,
   defaultImageAnalyzeSystemPrompt,
@@ -38,10 +39,12 @@ import {
   getDefaultHostAiModel,
   isAiConfigReady,
   listRemoteModels,
+  normalizeAiBinding,
   normalizeAiConfig,
   planVideoPipeline,
   refinePrompts,
   rewriteStoryEpisode,
+  sameAiBinding,
   validateSystemPrompt,
 } from "./promptAi";
 import { createQueueEngine, type QueueEngine } from "./queue";
@@ -62,6 +65,7 @@ import {
 import type {
   AiConfig,
   AiProfile,
+  AiRuntimeScope,
   ApprovalPolicy,
   BatchAsset,
   BatchReference,
@@ -71,6 +75,7 @@ import type {
   PipelineVideoTake,
   Recipe,
   ScannedFolder,
+  StudioAiBinding,
   StudioWorkflowBindingInfo,
   VideoPipelineData,
   VideoPipelineRecord,
@@ -277,16 +282,13 @@ async function createRuntime(): Promise<StudioRuntime> {
   });
   comfyRef = comfy;
 
-  const getAiRuntime = () => ({
-    config: resolveEffectiveAiConfig(db),
-    apiKey: db.getMeta<string | null>("ai_api_key"),
-  });
+  const getAiRuntime = (scope?: AiRuntimeScope) => resolveScopedAiRuntime(db, scope);
 
   const queue = createQueueEngine({
     db,
     events,
     getComfyClient: () => comfy,
-    getAiRuntime,
+    getAiRuntime: () => getAiRuntime({ purpose: "vision" }),
     onActivityChange: () => syncMonitor(),
     onBatchChanged: batch => {
       pipelineEngineRef?.syncBatchToPipeline(batch);
@@ -382,6 +384,48 @@ function resolveEffectiveAiConfig(db: StudioDb): AiConfig {
 
 function getAiSettings(runtime: StudioRuntime): AiConfig {
   return resolveEffectiveAiConfig(runtime.db);
+}
+
+function resolveScopedAiRuntime(
+  db: StudioDb,
+  scope?: AiRuntimeScope,
+): { config: AiConfig; apiKey: string | null } {
+  const baseConfig = resolveEffectiveAiConfig(db);
+  const globalApiKey = db.getMeta<string | null>("ai_api_key");
+  if (!scope) return { config: baseConfig, apiKey: globalApiKey };
+
+  const pipeline = scope.pipelineId ? db.getPipeline(scope.pipelineId) : null;
+  const effectiveStoryId = scope.storyId || pipeline?.data.storyId || null;
+  const effectiveEpisodeId = scope.episodeId || pipeline?.data.episodeId || null;
+  const story = effectiveStoryId ? db.getStory(effectiveStoryId) : null;
+  const episode = effectiveEpisodeId
+    ? story?.data.episodes.find(e => e.id === effectiveEpisodeId) ?? null
+    : null;
+
+  const hasExplicitBinding = scope.aiBinding !== undefined;
+  const requestBinding = normalizeAiBinding(scope.aiBinding);
+  const isEpisodeScoped = Boolean(scope.pipelineId || scope.episodeId);
+  const episodeBinding = isEpisodeScoped
+    ? (hasExplicitBinding
+        ? requestBinding
+        : (pipeline ? normalizeAiBinding(pipeline.data.aiBinding) : normalizeAiBinding(episode?.aiBinding)))
+    : null;
+  const storyBinding = !isEpisodeScoped && hasExplicitBinding
+    ? requestBinding
+    : normalizeAiBinding(story?.data.aiBinding);
+
+  const effectiveTextRef = episodeBinding?.text ?? storyBinding?.text ?? null;
+  const chosenRef = scope.purpose === "vision"
+    ? (episodeBinding?.vision ?? storyBinding?.vision ?? effectiveTextRef)
+    : effectiveTextRef;
+
+  if (!chosenRef) {
+    return { config: baseConfig, apiKey: globalApiKey };
+  }
+  return {
+    config: applyAiModelRef(baseConfig, chosenRef),
+    apiKey: null,
+  };
 }
 
 async function resolveMedia(runtime: StudioRuntime, root: string, folder: string, filename: string, includeMetadata = false) {
@@ -1073,12 +1117,26 @@ export async function cancelAiDraft(draftId: string) {
 }
 
 export async function refineAiPrompts(
-  payload: { mode?: string; prompt: string; negative?: string; feedback: string },
+  payload: {
+    mode?: string;
+    prompt: string;
+    negative?: string;
+    feedback: string;
+    pipelineId?: string;
+    storyId?: string;
+    episodeId?: string;
+    aiBinding?: StudioAiBinding | null;
+  },
   signal?: AbortSignal,
 ) {
   const runtime = await getRuntime({ startQueue: false });
-  const config = getAiSettings(runtime);
-  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  const { config, apiKey } = resolveScopedAiRuntime(runtime.db, {
+    pipelineId: payload.pipelineId,
+    storyId: payload.storyId,
+    episodeId: payload.episodeId,
+    aiBinding: payload.aiBinding,
+    purpose: "text",
+  });
   return refinePrompts(payload, { config, apiKey, signal });
 }
 
@@ -1529,6 +1587,7 @@ export async function savePipeline(payload: {
   if (!existing) throw new ConflictError("未找到对应的视频流水线项目");
   const nextTitle = payload.title !== undefined ? (payload.title.trim() || existing.title) : existing.title;
   const mergedData = mergePipelineAuthoritativeState(existing.data, payload.data as unknown as VideoPipelineData);
+  mergedData.aiBinding = normalizeAiBinding(mergedData.aiBinding);
   let saved = runtime.db.savePipeline({
     id: existing.id,
     workspaceRoot: existing.workspaceRoot,
@@ -1542,6 +1601,20 @@ export async function savePipeline(payload: {
       title: saved.title,
       data: saved.data,
     });
+  }
+  if (saved.data.storyId && saved.data.episodeId) {
+    const parentStory = runtime.db.getStory(saved.data.storyId);
+    const matchedEp = parentStory?.data.episodes.find(e => e.id === saved.data.episodeId);
+    if (parentStory && matchedEp && !sameAiBinding(matchedEp.aiBinding, saved.data.aiBinding)) {
+      matchedEp.aiBinding = normalizeAiBinding(saved.data.aiBinding);
+      const updatedStory = runtime.db.saveStory({
+        id: parentStory.id,
+        workspaceRoot: parentStory.workspaceRoot,
+        title: parentStory.title,
+        data: parentStory.data,
+      });
+      runtime.events.emit("story:updated", { story: updatedStory });
+    }
   }
   runtime.events.emit("pipeline:updated", { pipeline: saved });
   return saved;
@@ -1577,6 +1650,10 @@ export async function uploadPipelineAsset(payload: {
 
 export async function planPipeline(
   payload: {
+    pipelineId?: string;
+    storyId?: string;
+    episodeId?: string;
+    aiBinding?: StudioAiBinding | null;
     script: string;
     count?: number;
     aspectRatio?: PipelineAspectRatio;
@@ -1591,8 +1668,13 @@ export async function planPipeline(
   signal?: AbortSignal,
 ) {
   const runtime = await getRuntime({ startQueue: false });
-  const config = getAiSettings(runtime);
-  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  const { config, apiKey } = resolveScopedAiRuntime(runtime.db, {
+    pipelineId: payload.pipelineId,
+    storyId: payload.storyId,
+    episodeId: payload.episodeId,
+    aiBinding: payload.aiBinding,
+    purpose: "text",
+  });
   return planVideoPipeline(payload, { config, apiKey, signal });
 }
 
@@ -1682,6 +1764,7 @@ function createDefaultStoryData(options: {
     videoCustomStyleText: "",
     parentFolder: options.parentFolder ?? ".",
     storyFolder: null,
+    aiBinding: null,
     characters: [],
     sharedLooks: [],
     sharedScenes: [],
@@ -1735,11 +1818,18 @@ export async function saveStory(payload: {
   const existing = runtime.db.getStory(payload.id);
   if (!existing) throw new ConflictError("未找到对应的故事项目");
   const nextTitle = payload.title !== undefined ? (payload.title.trim() || existing.title) : existing.title;
+  const nextData = payload.data as unknown as VideoStoryData;
+  nextData.aiBinding = normalizeAiBinding(nextData.aiBinding);
+  if (Array.isArray(nextData.episodes)) {
+    for (const ep of nextData.episodes) {
+      ep.aiBinding = normalizeAiBinding(ep.aiBinding);
+    }
+  }
   const saved = runtime.db.saveStory({
     id: existing.id,
     workspaceRoot: existing.workspaceRoot,
     title: nextTitle,
-    data: payload.data as unknown as VideoStoryData,
+    data: nextData,
   });
   runtime.events.emit("story:updated", { story: saved });
   runtime.pipelineEngine.syncStoryCharactersToPipelines(saved);
@@ -1782,6 +1872,8 @@ export async function uploadStoryAsset(payload: {
 
 export async function expandStory(
   payload: {
+    storyId?: string;
+    aiBinding?: StudioAiBinding | null;
     background?: string;
     premise: string;
     episodeCount?: number;
@@ -1794,13 +1886,19 @@ export async function expandStory(
   signal?: AbortSignal,
 ) {
   const runtime = await getRuntime({ startQueue: false });
-  const config = getAiSettings(runtime);
-  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  const { config, apiKey } = resolveScopedAiRuntime(runtime.db, {
+    storyId: payload.storyId,
+    aiBinding: payload.aiBinding,
+    purpose: "text",
+  });
   return expandStoryPlan(payload, { config, apiKey, signal });
 }
 
 export async function rewriteEpisode(
   payload: {
+    storyId?: string;
+    episodeId?: string;
+    aiBinding?: StudioAiBinding | null;
     storyTitle?: string;
     background?: string;
     outline?: string;
@@ -1817,8 +1915,12 @@ export async function rewriteEpisode(
   signal?: AbortSignal,
 ) {
   const runtime = await getRuntime({ startQueue: false });
-  const config = getAiSettings(runtime);
-  const apiKey = runtime.db.getMeta<string | null>("ai_api_key");
+  const { config, apiKey } = resolveScopedAiRuntime(runtime.db, {
+    storyId: payload.storyId,
+    episodeId: payload.episodeId,
+    aiBinding: payload.aiBinding,
+    purpose: "text",
+  });
   return rewriteStoryEpisode(payload, { config, apiKey, signal });
 }
 
@@ -1836,6 +1938,11 @@ export async function openStoryEpisode(payload: {
     const existingPipeline = runtime.db.getPipeline(episode.pipelineId);
     if (existingPipeline) {
       let dirty = false;
+      const episodeBinding = normalizeAiBinding(episode.aiBinding);
+      if (!sameAiBinding(existingPipeline.data.aiBinding, episodeBinding)) {
+        existingPipeline.data.aiBinding = episodeBinding;
+        dirty = true;
+      }
       for (const storyChar of story.data.characters) {
         const existingChar = existingPipeline.data.characters.find(c => c.id === storyChar.id);
         if (!existingChar) {
@@ -1940,6 +2047,7 @@ export async function openStoryEpisode(payload: {
   data.storyId = story.id;
   data.episodeId = episode.id;
   data.episodeNumber = episode.episodeNumber;
+  data.aiBinding = normalizeAiBinding(episode.aiBinding);
   data.script = episode.synopsis;
   data.shotCount = episode.suggestedShots || 6;
   data.stylePresetId = story.data.stylePresetId;
